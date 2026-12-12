@@ -110,6 +110,15 @@ jobs:
             echo "::error::La validación agnóstica multi-género falló"; exit 1
           fi
 
+      - name: Suite de Viewport 3D (grilla infinita y mundos abiertos)
+        run: |
+          "$GODOT_DIR/godot_editor" --headless --path runtime-godot \
+            res://tests/test_studio_viewport.tscn | tee salida_studio_viewport.txt
+          grep -q "REPORTE_STUDIO_VIEWPORT_JSON" salida_studio_viewport.txt
+          if ! grep -qE "SUITE_STUDIO_VIEWPORT: [0-9]+ pruebas, 0 fallos" salida_studio_viewport.txt; then
+            echo "::error::La suite del Viewport 3D falló"; exit 1
+          fi
+
       - name: Caso de validación — endless runner de cubos vía Capa 0
         run: |
           "$GODOT_DIR/godot_editor" --headless --path runtime-godot \
@@ -131,5 +140,6 @@ jobs:
             salida_fase2.txt
             salida_fase3.txt
             salida_agnostic.txt
+            salida_studio_viewport.txt
             salida_builder.txt
             runtime-godot/generado/

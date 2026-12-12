@@ -58,6 +58,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.unboundstudio.app.agent.LlmProviderClient
 import com.unboundstudio.app.agent.LlmSettingsRepository
 import com.unboundstudio.app.bridge.BridgeGateway
+import com.unboundstudio.app.projects.ProjectRepository
 import com.unboundstudio.app.ui.theme.VertilRealmsMark
 import com.unboundstudio.app.ui.theme.VertilRealmsTheme
 
@@ -67,6 +68,7 @@ fun VertilRealmsApp(
     puenteListo: () -> Boolean,
     settingsStore: LlmSettingsRepository? = null,
     llmClient: LlmProviderClient = LlmProviderClient(),
+    projectStore: ProjectRepository? = null,
 ) {
     val vm: StudioViewModel = viewModel(
         factory = StudioViewModelFactory(
@@ -74,6 +76,7 @@ fun VertilRealmsApp(
             puenteListo = puenteListo,
             settingsStore = settingsStore,
             llmClient = llmClient,
+            projectStore = projectStore,
         ),
     )
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -102,11 +105,11 @@ fun VertilRealmsApp(
     }
 
     VertilRealmsTheme {
-        BackHandler(enabled = state.immersiveMode || state.activeTab != StudioTab.ESTUDIO) {
-            if (state.immersiveMode) {
-                vm.setImmersiveMode(false)
-            } else {
-                vm.selectTab(StudioTab.ESTUDIO)
+        BackHandler(enabled = state.showProjectSheetDialog || state.immersiveMode || state.activeTab != StudioTab.ESTUDIO) {
+            when {
+                state.showProjectSheetDialog -> vm.cerrarDialogoFicha()
+                state.immersiveMode -> vm.setImmersiveMode(false)
+                else -> vm.selectTab(StudioTab.ESTUDIO)
             }
         }
 
@@ -212,6 +215,22 @@ fun VertilRealmsApp(
                     )
                 }
             }
+        }
+
+        if (state.showProjectSheetDialog) {
+            ProjectSheetDialog(
+                editingProject = state.editingProjectForSheet,
+                defaultCountry = state.llmConfig.userCountry,
+                onDismiss = { vm.cerrarDialogoFicha() },
+                onSave = { sheet, initialPrompt ->
+                    val editing = state.editingProjectForSheet
+                    if (editing == null) {
+                        vm.crearProyectoDesdeFicha(sheet, initialPrompt)
+                    } else {
+                        vm.actualizarFichaProyecto(editing.id, sheet)
+                    }
+                },
+            )
         }
     }
 }

@@ -183,6 +183,8 @@ func _dispatch(herramienta: String, args: Dictionary) -> Dictionary:
                         return _t_game_capture(args)
                 "studio_camera_control":
                         return _t_studio_camera_control(args)
+                "sandbox_restore":
+                        return _t_sandbox_restore(args)
                 "game_input":
                         return _fail("game_input es asíncrona: usa dispatch_json_async (espera frames del motor)", null, "game_input")
                 "run_headless_test":
@@ -605,6 +607,7 @@ func _t_node_delete(args: Dictionary) -> Dictionary:
         if padre.get_node_or_null(NodePath(nombre)) != null:
                 return _fail("verify falló: el nodo sigue visible tras el borrado", null, "node_delete")
         _escrituras += 1
+        _notificar_mutacion("node_delete", args)
         return _ok({ "ruta": ruta, "eliminado": nombre })
 
 
@@ -833,6 +836,7 @@ func _t_resource_save(args: Dictionary) -> Dictionary:
                 nodo = get_tree().current_scene
         if nodo == null:
                 return _fail("No hay nodo que guardar: pasa 'nodo' o deja que sea la escena actual", null, "resource_save")
+        _asignar_owner_recursivo(nodo, nodo)
         var escena := PackedScene.new()
         var error_pack := escena.pack(nodo)
         if error_pack != OK:
@@ -850,6 +854,42 @@ func _t_resource_save(args: Dictionary) -> Dictionary:
                 return _fail("verify falló: el archivo guardado no re-carga", { "ruta_fisica": ruta_fisica }, "resource_save")
         _escrituras += 1
         return _ok({ "ruta": ruta, "ruta_fisica": ruta_fisica, "tipo": recargado.get_class() })
+
+
+func _asignar_owner_recursivo(nodo: Node, propietario: Node) -> void:
+        for hijo in nodo.get_children():
+                if hijo.owner == null:
+                        hijo.owner = propietario
+                _asignar_owner_recursivo(hijo, propietario)
+
+
+func _t_sandbox_restore(args: Dictionary) -> Dictionary:
+        var ruta := String(args.get("ruta", "")).strip_edges()
+        if ruta == "":
+                return _fail("Falta la ruta de la escena a restaurar", null, "sandbox_restore")
+        var ruta_carga := ruta
+        if not ResourceLoader.exists(ruta):
+                var espejo := _ruta_escritura(ruta)
+                if ResourceLoader.exists(espejo) or FileAccess.file_exists(espejo):
+                        ruta_carga = espejo
+        var escena := load(ruta_carga) as PackedScene
+        if escena == null:
+                return _fail("No se pudo cargar el punto de control: %s" % ruta, null, "sandbox_restore")
+        var instancia := escena.instantiate() as Node
+        if instancia == null:
+                return _fail("El punto de control no instancia un Node: %s" % ruta, null, "sandbox_restore")
+        var root := get_tree().root
+        var previo := root.get_node_or_null(NodePath("VertilSandbox"))
+        if previo != null:
+                root.remove_child(previo)
+                previo.free()
+        instancia.name = "VertilSandbox"
+        root.add_child(instancia)
+        if not instancia.is_inside_tree():
+                return _fail("verify falló: VertilSandbox no quedó en el árbol", null, "sandbox_restore")
+        _escrituras += 1
+        _notificar_mutacion("sandbox_restore", args)
+        return _ok({ "ruta": ruta, "nodo": str(instancia.get_path()), "hijos": instancia.get_child_count() })
 
 
 func _t_project_settings_get(args: Dictionary) -> Dictionary:

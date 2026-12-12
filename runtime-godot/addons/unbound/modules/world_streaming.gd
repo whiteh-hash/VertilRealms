@@ -51,7 +51,7 @@ func set_seed(seed_value: Variant, frequency: float = 0.025, amplitude: float = 
 	else:
 		world_seed = int(String(seed_value).hash())
 	noise_frequency = clampf(frequency, 0.0005, 1.0)
-	height_amplitude = clampf(amplitude, 0.0, 128.0)
+	height_amplitude = clampf(amplitude, 0.0, 512.0)
 	_sync_noise()
 	return {
 		"seed": world_seed,
@@ -66,7 +66,7 @@ func sample_height(world_x: float, world_z: float) -> float:
 
 func configure_streaming(cfg: Dictionary) -> Dictionary:
 	chunk_size = clampf(float(cfg.get("chunk_size", chunk_size)), 4.0, 256.0)
-	active_radius = clampi(int(cfg.get("active_radius", active_radius)), 0, 5)
+	active_radius = clampi(int(cfg.get("active_radius", active_radius)), 0, 10)
 	max_chunks_per_step = clampi(int(cfg.get("max_chunks_per_step", max_chunks_per_step)), 1, 32)
 	create_ground_mesh = bool(cfg.get("create_ground_mesh", create_ground_mesh))
 	auto_step = bool(cfg.get("auto_step", auto_step))

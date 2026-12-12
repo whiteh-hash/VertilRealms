@@ -2,7 +2,28 @@
 
 Última actualización: 2026-12-11
 Versión de la especificación: **v0.3.2** (arquitectura de Núcleo Agnóstico Profesional en 3 capas; `PUENTE.md` v1.3; `CORE_CONTRACTS.md` v1.0)
-Fase actual: **Fase 0 validada en teléfono real** · **Fase 1–4 COMPLETADAS** · **Rediseño Estudio Autónomo + Viewport 3D en Tiempo Real COMPLETADO**.
+Fase actual: **Fase 0–4 COMPLETADAS** · **Rediseño Estudio Autónomo + Viewport 3D COMPLETADO** · **Fase 5 Bloque A COMPLETADO** (siguiente: Bloque B — Tienda CC0).
+
+## Corrección Viewport 3D: Grilla Infinita y Mundos Abiertos (2026-12-11)
+- **Diagnóstico verificado en código:** El viewport es **100% nativo de Godot 4.8** (`GodotFragment` en `MainActivity.kt` + `Viewport` raíz de `res://main/main.tscn`, sin `SubViewport`, `ViewportTexture` ni visor paralelo), pero `main.gd` generaba `_studio_grid` como un `ImmediateMesh` cuadrado estático de `±32 m` (`64×64 m`) y restringía la cámara (`far = 600.0`, zoom `1.5..120.0`, auto-focus `5.0..95.0`).
+- **Corrección implementada (`runtime-godot/main/main.gd`, `godot_bridge.gd`, `world_streaming.gd`, `camera_rig.gd`, `AgentOrchestrator.kt`):**
+  - Reemplazado el `ImmediateMesh` limitado de `±32 m` por una **grilla infinita basada en `ShaderMaterial`** (`PlaneMesh` siguiendo la cámara en XZ con coordenadas de mundo real, subdivisión adaptativa `1m / 10m / 100m` anti-aliased vía `fwidth`, ejes globales X ámbar / Z azul-plata, `depth_draw_never` sin colisión y degradación radial + rasante hacia el horizonte).
+  - Eliminados los topes artificiales de cámara: órbita libre `0.5..10000.0 m`, auto-encuadre `2.0..8000.0 m`, clipping dinámico `far` `4000..32000 m` y `near` adaptativo `0.05..2.5 m`, sombras direccionales dinámicas `150..2500 m`, y `UnboundWorldStreaming` ampliado (`active_radius` hasta `10`, `height_amplitude` hasta `512 m`).
+  - Nueva suite GDScript `res://tests/test_studio_viewport.tscn` agregada a `.github/workflows/bridge-tests.yml`.
+
+## Qué se hizo en Fase 5 — Bloque A (Proyectos, Ficha Guiada y Flujo Plan-Aprobación, 2026-12-11)
+- **Persistencia local de proyectos, checkpoints y diario de sesión (`app/src/main/java/com/unboundstudio/app/projects/`):**
+  - `ProjectModels.kt` & `ProjectStore.kt` (`FileProjectStore`): almacenamiento atómico en `filesDir/vertil_projects/projects.json` de `StudioProject`, `GameSheet`, `DesignDocument`, lista de `ProjectCheckpoint` y `ProjectJournal` (`wasInterrupted`, `pendingPrompt`, `currentPhase`).
+  - Banner real **"Continuar donde se quedó"** en `WorkspaceTab` cuando una sesión anterior se interrumpió antes de completar.
+  - Guardado y restauración real de escenas Godot (`godot_bridge.gd`): `_t_resource_save` asigna recursivamente `owner` para empaquetar nodos dinámicos dentro de `.tscn`, y nuevo comando `sandbox_restore` (`_t_sandbox_restore`) reemplaza `/root/VertilSandbox` con el checkpoint seleccionado y notifica al viewport.
+- **Ficha Guiada de Juego sin restricciones de género (`plan.md` §11, `ProjectSheetDialogs.kt`, `HomeTab.kt`):**
+  - Creación y edición de ficha (`nombre`, `orientación`, `cámara inicial`, `calidad`, `idiomas`, `país`, prompt inicial opcional) que aplica perfil de calidad y cámara al motor al abrir o crear proyecto.
+  - Gestión completa en **Escenas** (`HomeTab`): Crear, Abrir/Estudio, Guardar punto de control, Ver versiones y Restaurar, Editar ficha, Duplicar, Renombrar y Borrar con confirmación.
+- **Flujo en 2 pasos del Director IA (`AgentOrchestrator.kt`, `WorkspacePanels.kt`, `SettingsTab.kt`):**
+  - `proposeDesignPlan(...)` genera un `DesignDocument` JSON (`vision`, `interaccion_y_controles`, `mecanicas_y_reglas`, `criterios_de_aceptacion`).
+  - `PlanApprovalCard` inline en **Prompt** con acciones **Aprobar**, **Ajustar** (con feedback del usuario) y **Descartar**; al completar la construcción se guarda un punto de control automático.
+  - Nuevos ajustes en `LlmSettingsStore` / `SettingsTab`: interruptor `"Proponer plan antes de construir"` y selector de **País** (`ES`, `MX`, `AR`, `CO`, `US`, `GB`, `FR`).
+- **Verificación Robolectric + Compose (`15/15`):** `StudioWorkspaceUiTest` (6/6), `AgentOrchestratorTest` (4/4) y `Phase5BlockATest` (5/5).
 
 ## Qué se hizo en el Rediseño Estudio Autónomo y Viewport 3D (2026-12-11)
 - **Viewport 3D real estilo Blender (`runtime-godot/main/main.gd`, `main.tscn`):**
@@ -255,7 +276,7 @@ Resueltas / Pendientes de marca:
 - [x] Fase 2 — Presentación y feedback Opt-In: **COMPLETADA** (14 herramientas Opt-In: shaders, PBR, WorldEnvironment, luces/sombras, animación, partículas, audio espacial/SFX y mallas/LOD; `test_fase2_presentation.tscn` **28/28** + showcase 3D)
 - [x] Fase 3 — Streaming, mundos extensos y diseño VertilRealms: **COMPLETADA** (8 herramientas Opt-In + `test_fase3_world.tscn` **18/18** + UI Jetpack Compose Obsidian-Amber integrada al puente en vivo)
 - [x] Fase 4 — Agente Kotlin completo: **COMPLETADA** (Orquestador Tool-Calling BYOK OpenAI/Anthropic/Gemini sobre las 62 herramientas + `AgentOrchestratorTest`)
-- [ ] Fase 5 — App Compose completa
+- [ ] Fase 5 — App Compose completa (**Bloque A completado**: Proyectos, Checkpoints + `sandbox_restore`, Ficha Guiada sin género, Plan-Aprobación Director IA y banner de reanudación; pendiente **Bloque B**: Tienda de assets CC0 Poly Haven / ambientCG + importación glTF)
 - [ ] Fase 6 — Exportador ZIP + GitHub Actions
 - [ ] Fase 7 — Repositorio propio de assets
 

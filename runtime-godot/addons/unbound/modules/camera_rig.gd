@@ -171,6 +171,8 @@ func _rebuild_camera(config: Dictionary) -> void:
         _cam3d = Camera3D.new()
         _cam3d.name = "Camera3D"
         _cam3d.fov = clampf(float(config.get("fov", 70.0)), 20.0, 120.0)
+        _cam3d.near = clampf(float(config.get("near", 0.08)), 0.01, 5.0)
+        _cam3d.far = clampf(float(config.get("far", 8000.0)), 100.0, 32000.0)
         _cam3d.current = true
         add_child(_cam3d)
         _cam3d.position = _offset3d

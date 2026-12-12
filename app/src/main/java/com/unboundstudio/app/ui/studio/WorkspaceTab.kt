@@ -46,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -80,18 +81,71 @@ fun WorkspaceTab(state: StudioUiState, vm: StudioViewModel) {
 
         // Capa 1 (centro libre): barra HUD mínima flotante; todo el centro queda transparente
         // y sin consumidores táctiles para orbitar (1 dedo) y hacer zoom/paneo (2 dedos) en Godot.
-        StudioTopToolbar(
-            state = state,
-            onFocusCamera = { vm.enfocarCamaraEstudio() },
-            onCycleView = { vm.ciclarVistaCamara() },
-            onToggleGrid = { vm.alternarGrillaEstudio() },
-            onStopScene = { vm.detenerEscenaActiva() },
-            onEnterImmersive = { vm.setImmersiveMode(true) },
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
-        )
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            StudioTopToolbar(
+                state = state,
+                onFocusCamera = { vm.enfocarCamaraEstudio() },
+                onCycleView = { vm.ciclarVistaCamara() },
+                onToggleGrid = { vm.alternarGrillaEstudio() },
+                onStopScene = { vm.detenerEscenaActiva() },
+                onEnterImmersive = { vm.setImmersiveMode(true) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            state.resumePromptProject?.let { interrupted ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("resume_session_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Continuar donde se quedó",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "${interrupted.sheet.nombre} · ${interrupted.journal.currentPhase}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(
+                            onClick = { vm.continuarProyectoInterrumpido() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("resume_continue_button"),
+                        ) {
+                            Text("Reanudar", style = MaterialTheme.typography.labelMedium)
+                        }
+                        TextButton(
+                            onClick = { vm.descartarBannerReanudacion() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("resume_dismiss_button"),
+                        ) {
+                            Text("Cerrar", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
 
         // Capa 2 (panel desplegable de 3 estados: OCULTO / COMPACTO / EXPANDIDO)
         when (state.panelState) {

@@ -1,6 +1,8 @@
 package com.unboundstudio.app.agent
 
 import com.unboundstudio.app.bridge.BridgeGateway
+import com.unboundstudio.app.projects.DesignDocument
+import com.unboundstudio.app.projects.GameSheet
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -11,15 +13,100 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * Orquestador Tool-Calling BYOK de Fase 4 (plan.md §8.2 & §9):
- * Ejecuta el ciclo inspect -> plan -> act -> verify -> save contra el motor Godot real.
+ * Orquestador Tool-Calling BYOK de Fases 4–5 (plan.md §§8.2, 9 & 12):
+ * Soporta propuesta previa de Documento de Diseño y ciclo inspect -> plan -> act -> verify -> save.
  */
 class AgentOrchestrator(
     private val bridge: BridgeGateway,
     private val llmClient: LlmProviderClient = LlmProviderClient(),
 ) {
 
-    fun run(prompt: String, config: LlmConfig): Flow<AgentEvent> = flow {
+    suspend fun proposeDesignPlan(
+        prompt: String,
+        config: LlmConfig,
+        sheet: GameSheet? = null,
+        feedback: String? = null,
+        previousDoc: DesignDocument? = null,
+    ): Result<DesignDocument> {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty()) {
+            return Result.failure(IllegalArgumentException("El prompt está vacío."))
+        }
+        if (!config.isConfigured) {
+            return Result.failure(IllegalStateException("Configura tu API Key BYOK en IA y Motor."))
+        }
+
+        val sheetContext = sheet?.let {
+            """
+            Ficha del juego del usuario (sin género bloqueado):
+            - Nombre: ${it.nombre}
+            - Orientación: ${it.orientacion.id}
+            - Cámara: ${it.camara.id}
+            - Calidad objetivo: ${it.calidad.id}
+            - Idiomas: ${it.idiomas.joinToString(", ")}
+            """.trimIndent()
+        } ?: "Sin ficha explícita; infiere configuración equilibrada."
+
+        val previousSection = if (previousDoc != null && !feedback.isNullOrBlank()) {
+            """
+            Plan previo propuesto:
+            ${previousDoc.toJson()}
+
+            Ajuste pedido por el usuario:
+            $feedback
+            """.trimIndent()
+        } else {
+            ""
+        }
+
+        val planningSystemPrompt = """
+            Eres el director de diseño de videojuegos de VertilRealms.
+            Idioma de respuesta: ${config.responseLanguage}.
+            Devuelve ÚNICAMENTE un objeto JSON válido siguiendo la estructura descriptiva agnóstica de plan.md §12 (sin bloqueos de género ni texto fuera del JSON):
+            {
+              "vision": "descripción clara y atractiva de la experiencia, estética y ritmo",
+              "flujo_deseado": {
+                "estados": ["lista libre de estados del juego"],
+                "estado_inicial": "estado inicial",
+                "transiciones_clave": ["transiciones clave"]
+              },
+              "interaccion_y_controles": "cómo juega e interactúa el usuario",
+              "mecanicas_y_reglas_narrativas": ["reglas o mecánicas en lenguaje claro"],
+              "modulos_opcionales_sugeridos": ["ej. camera_rig, touch_controls, stat_bag si aplican"],
+              "criterios_de_aceptacion": ["qué debe probarse en Godot para darlo por bueno"]
+            }
+        """.trimIndent()
+
+        val userMsg = buildString {
+            appendLine(sheetContext)
+            appendLine("Solicitud del usuario:")
+            appendLine(cleanPrompt)
+            if (previousSection.isNotBlank()) {
+                appendLine()
+                appendLine(previousSection)
+            }
+        }.trim()
+
+        return runCatching {
+            val turn = withContext(Dispatchers.IO) {
+                llmClient.generateTurn(
+                    config = config,
+                    systemPrompt = planningSystemPrompt,
+                    messages = listOf(LlmMessage.User(userMsg)),
+                    tools = emptyList(),
+                )
+            }
+            val rawText = turn.text?.trim().orEmpty()
+            parseDesignDocument(rawText, cleanPrompt)
+        }
+    }
+
+    fun run(
+        prompt: String,
+        config: LlmConfig,
+        sheet: GameSheet? = null,
+        approvedDesign: DesignDocument? = null,
+    ): Flow<AgentEvent> = flow {
         val cleanPrompt = prompt.trim()
         if (cleanPrompt.isEmpty()) {
             emit(AgentEvent.Failed("El prompt está vacío.", 0))
@@ -42,7 +129,7 @@ class AgentOrchestrator(
             ),
         )
 
-        val systemPrompt = buildSystemPrompt(config)
+        val systemPrompt = buildSystemPrompt(config, sheet, approvedDesign)
         val history = mutableListOf<LlmMessage>(
             LlmMessage.User(cleanPrompt),
         )
@@ -175,23 +262,67 @@ class AgentOrchestrator(
         history.addAll(tail)
     }
 
-    private fun buildSystemPrompt(config: LlmConfig): String = """
-        Eres el director autónomo de producción de videojuegos 3D de VertilRealms sobre Godot 4.8 real.
-        Idioma de respuesta para el usuario: ${config.responseLanguage}.
+    private fun parseDesignDocument(rawText: String, fallbackPrompt: String): DesignDocument {
+        val cleaned = rawText
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val startIdx = cleaned.indexOf('{')
+        val endIdx = cleaned.lastIndexOf('}')
+        if (startIdx >= 0 && endIdx > startIdx) {
+            val jsonCandidate = cleaned.substring(startIdx, endIdx + 1)
+            val parsed = runCatching { DesignDocument.fromJson(JSONObject(jsonCandidate)) }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        val fallbackVision = cleaned.ifBlank { "Experiencia interactiva 3D para: $fallbackPrompt" }
+        return DesignDocument(
+            vision = fallbackVision.take(400),
+            interaccionYControles = "Interacción táctil directa y cámara 3D adaptada",
+            mecanicasYReglas = listOf("Construcción progresiva en /root/VertilSandbox"),
+            criteriosAceptacion = listOf("Sin errores en game_errors", "Geometría con material PBR visible"),
+        )
+    }
 
-        PRINCIPIO DE CONSTRUCCIÓN PROGRESIVA EN VIVO:
-        El usuario observa el viewport 3D en tiempo real mientras trabajas. Construye por capas ordenadas para que cada elemento aparezca inmediatamente en pantalla:
-        1. Inspecciona /root (scene_tree_walk) y asegura el nodo raíz /root/VertilSandbox (node_create padre="/root", clase="Node3D", nombre="VertilSandbox").
-        2. Entorno e iluminación primero: environment_setup + light_setup_shadows + suelo/terreno bajo /root/VertilSandbox.
-        3. Geometría y mundo visibles paso a paso (props, árboles, edificios, obstáculos, personajes):
-           - Usa CSGBox3D / CSGSphere3D / CSGCylinder3D (ajustando size/radius/height y position) o MeshInstance3D asignando su propiedad "mesh" con {"${'$'}type":"BoxMesh","size":{"${'$'}type":"Vector3","x":2,"y":1,"z":2}} (o SphereMesh, CylinderMesh, CapsuleMesh, PlaneMesh). Nunca dejes un MeshInstance3D vacío sin malla.
-           - Aplica materiales PBR (material_create_pbr + material_assign_mesh con albedo_color/metallic/roughness) inmediatamente después de crear cada bloque o grupo.
-        4. Mecánicas, partículas, animaciones y controles: animation_add_clip + animation_play_control, particles_emit_setup, touch_controls_attach, y scripts GDScript (script_write -> script_compile -> script_attach) respetando el sandbox (sin OS, HTTPRequest, WebSocketPeer, Thread ni DirAccess/FileAccess fuera de res://).
-        5. Encuadra y verifica: llama studio_camera_control(accion="focus") para mostrar el conjunto construido, revisa game_errors y guarda la escena con resource_save si el usuario pidió un proyecto completo.
+    private fun buildSystemPrompt(
+        config: LlmConfig,
+        sheet: GameSheet?,
+        approvedDesign: DesignDocument?,
+    ): String {
+        val sheetBlock = sheet?.let {
+            """
+            FICHA ACTIVA DEL PROYECTO:
+            - Nombre: ${it.nombre} · Orientación: ${it.orientacion.id} · Cámara: ${it.camara.id} (${it.camara.bridgeMode}) · Calidad: ${it.calidad.bridgeProfile} · Idiomas: ${it.idiomas.joinToString(", ")}
+            """.trimIndent()
+        }.orEmpty()
 
-        REGLAS DEL PUENTE:
-        - Todo cambio debe ejecutarse llamando herramientas reales; nunca asumas que algo existe sin confirmarlo con {ok, error, evidencia, hash_estado}.
-        - Si una herramienta responde ok=false, lee el campo 'error' y corrígelo en el siguiente paso.
-        - Al finalizar, responde brevemente en lenguaje natural qué mundo o juego construiste y verificaste.
-    """.trimIndent()
+        val planBlock = approvedDesign?.let {
+            """
+            PLAN APROBADO POR EL USUARIO (plan.md §12):
+            ${it.toJson()}
+            """.trimIndent()
+        }.orEmpty()
+
+        return """
+            Eres el director autónomo de producción de videojuegos 3D de VertilRealms sobre Godot 4.8 real.
+            Idioma de respuesta para el usuario: ${config.responseLanguage}.
+            $sheetBlock
+            $planBlock
+
+            PRINCIPIO DE CONSTRUCCIÓN PROGRESIVA EN VIVO:
+            El usuario observa el viewport 3D nativo de Godot en tiempo real sobre una grilla infinita sin límites de terreno (desde escenas pequeñas hasta mundos abiertos de kilómetros). Construye por capas ordenadas bajo /root/VertilSandbox para que cada elemento aparezca inmediatamente en pantalla:
+            1. Inspecciona /root (scene_tree_walk) y asegura el nodo raíz /root/VertilSandbox (node_create padre="/root", clase="Node3D", nombre="VertilSandbox").
+            2. Entorno e iluminación primero: environment_setup + light_setup_shadows + suelo/terreno bajo /root/VertilSandbox.
+            3. Geometría y mundo visibles paso a paso (props, árboles, edificios, obstáculos, personajes):
+               - Usa CSGBox3D / CSGSphere3D / CSGCylinder3D (ajustando size/radius/height y position) o MeshInstance3D asignando su propiedad "mesh" con {"${'$'}type":"BoxMesh","size":{"${'$'}type":"Vector3","x":2,"y":1,"z":2}} (o SphereMesh, CylinderMesh, CapsuleMesh, PlaneMesh). Nunca dejes un MeshInstance3D vacío sin malla.
+               - Aplica materiales PBR (material_create_pbr + material_assign_mesh con albedo_color/metallic/roughness) inmediatamente después de crear cada bloque o grupo.
+            4. Mecánicas, partículas, animaciones y controles: animation_add_clip + animation_play_control, particles_emit_setup, touch_controls_attach, y scripts GDScript (script_write -> script_compile -> script_attach) respetando el sandbox (sin OS, HTTPRequest, WebSocketPeer, Thread ni DirAccess/FileAccess fuera de res://).
+            5. Encuadra y verifica antes de entregar (plan.md §9.2): llama studio_camera_control(accion="focus"), ejecuta test_run_design_checks y game_errors (y corrige si algo falla), y guarda la escena con resource_save.
+
+            REGLAS DEL PUENTE:
+            - Todo cambio debe ejecutarse llamando herramientas reales; nunca asumas que algo existe sin confirmarlo con {ok, error, evidencia, hash_estado}.
+            - Si una herramienta responde ok=false, lee el campo 'error' y corrígelo en el siguiente paso.
+            - Al finalizar, responde brevemente en lenguaje natural qué mundo o juego construiste y verificaste.
+        """.trimIndent()
+    }
 }

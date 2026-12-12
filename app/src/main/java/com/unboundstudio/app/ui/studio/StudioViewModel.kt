@@ -12,6 +12,13 @@ import com.unboundstudio.app.agent.LlmProviderType
 import com.unboundstudio.app.agent.LlmSettingsRepository
 import com.unboundstudio.app.bridge.BridgeGateway
 import com.unboundstudio.app.bridge.GodotBridgeClient
+import com.unboundstudio.app.projects.DesignDocument
+import com.unboundstudio.app.projects.GameCameraPreset
+import com.unboundstudio.app.projects.GameSheet
+import com.unboundstudio.app.projects.ProjectCheckpoint
+import com.unboundstudio.app.projects.ProjectJournal
+import com.unboundstudio.app.projects.ProjectRepository
+import com.unboundstudio.app.projects.StudioProject
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +37,7 @@ class StudioViewModel(
     private val puenteListo: () -> Boolean,
     private val settingsStore: LlmSettingsRepository? = null,
     private val llmClient: LlmProviderClient = LlmProviderClient(),
+    private val projectStore: ProjectRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(StudioUiState())
@@ -37,10 +45,44 @@ class StudioViewModel(
     private val chatIdCounter = AtomicLong(0L)
     private var agentJob: Job? = null
     private var lastLiveRefreshMs = 0L
+    private var resumeCheckDone = false
 
     init {
         observarConfigLlm()
+        observarProyectos()
         esperarArranqueYConectar()
+    }
+
+    private fun observarProyectos() {
+        val store = projectStore ?: return
+        viewModelScope.launch {
+            store.projectsFlow.collect { list ->
+                _uiState.update { cur ->
+                    val candidate = if (!resumeCheckDone) {
+                        val activeId = cur.activeProjectId ?: store.activeProjectIdFlow.value
+                        list.firstOrNull { it.id == activeId }?.takeIf {
+                            it.journal.wasInterrupted ||
+                                it.journal.pendingPrompt.isNotBlank() ||
+                                it.checkpoints.isNotEmpty()
+                        }
+                    } else {
+                        cur.resumePromptProject
+                    }
+                    if (!resumeCheckDone && list.isNotEmpty()) {
+                        resumeCheckDone = true
+                    }
+                    cur.copy(
+                        projects = list,
+                        resumePromptProject = candidate,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            store.activeProjectIdFlow.collect { activeId ->
+                _uiState.update { it.copy(activeProjectId = activeId) }
+            }
+        }
     }
 
     private fun observarConfigLlm() {
@@ -228,6 +270,8 @@ class StudioViewModel(
         maxSteps: Int? = null,
         toolScope: AgentToolScope? = null,
         responseLanguage: String? = null,
+        planBeforeBuild: Boolean? = null,
+        userCountry: String? = null,
     ) {
         val prev = _uiState.value.llmConfig
         persistLlmConfig(
@@ -238,6 +282,8 @@ class StudioViewModel(
                 maxSteps = maxSteps?.coerceIn(50, 500) ?: prev.maxSteps,
                 toolScope = toolScope ?: prev.toolScope,
                 responseLanguage = responseLanguage ?: prev.responseLanguage,
+                planBeforeBuild = planBeforeBuild ?: prev.planBeforeBuild,
+                userCountry = userCountry ?: prev.userCountry,
             ),
         )
     }
@@ -247,6 +293,270 @@ class StudioViewModel(
         val store = settingsStore ?: return
         viewModelScope.launch(Dispatchers.IO) {
             store.save(next)
+        }
+    }
+
+    fun togglePlanBeforeBuild() {
+        val next = !_uiState.value.llmConfig.planBeforeBuild
+        updateLlmConfig(planBeforeBuild = next)
+    }
+
+    fun abrirDialogoFichaNuevoProyecto() {
+        _uiState.update {
+            it.copy(
+                showProjectSheetDialog = true,
+                editingProjectForSheet = null,
+            )
+        }
+    }
+
+    fun abrirDialogoEditarFicha(project: StudioProject) {
+        _uiState.update {
+            it.copy(
+                showProjectSheetDialog = true,
+                editingProjectForSheet = project,
+            )
+        }
+    }
+
+    fun cerrarDialogoFicha() {
+        _uiState.update {
+            it.copy(
+                showProjectSheetDialog = false,
+                editingProjectForSheet = null,
+            )
+        }
+    }
+
+    fun crearProyectoDesdeFicha(sheet: GameSheet, initialPrompt: String? = null) {
+        val store = projectStore ?: return
+        viewModelScope.launch {
+            val created = withContext(Dispatchers.IO) {
+                store.createProject(sheet)
+            }
+            _uiState.update {
+                it.copy(
+                    showProjectSheetDialog = false,
+                    editingProjectForSheet = null,
+                    activeTab = StudioTab.ESTUDIO,
+                    resumePromptProject = null,
+                    lastPromptStatus = "Proyecto activo: ${created.sheet.nombre}",
+                )
+            }
+            aplicarFichaEnMotor(created.sheet)
+            val cleanPrompt = initialPrompt?.trim().orEmpty()
+            if (cleanPrompt.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        promptInput = cleanPrompt,
+                        panelState = StudioPanelState.EXPANDIDO,
+                        workspaceSubTab = WorkspaceSubTab.PROMPT,
+                    )
+                }
+                if (_uiState.value.llmConfig.isConfigured && _uiState.value.motorConectado) {
+                    if (_uiState.value.llmConfig.planBeforeBuild) {
+                        solicitarPlanAgente(cleanPrompt, created)
+                    } else {
+                        ejecutarAgenteIa(cleanPrompt, created.sheet, created.designDoc)
+                    }
+                }
+            }
+        }
+    }
+
+    fun actualizarFichaProyecto(projectId: String, sheet: GameSheet) {
+        val store = projectStore ?: return
+        val existing = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
+        viewModelScope.launch {
+            val updated = existing.copy(sheet = sheet)
+            withContext(Dispatchers.IO) { store.updateProject(updated) }
+            _uiState.update {
+                it.copy(
+                    showProjectSheetDialog = false,
+                    editingProjectForSheet = null,
+                    lastPromptStatus = "Ficha actualizada: ${sheet.nombre}",
+                )
+            }
+            if (_uiState.value.activeProjectId == projectId) {
+                aplicarFichaEnMotor(sheet)
+            }
+        }
+    }
+
+    fun abrirProyecto(projectId: String) {
+        val store = projectStore ?: return
+        val proj = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.setActiveProject(projectId) }
+            _uiState.update {
+                it.copy(
+                    activeProjectId = projectId,
+                    activeTab = StudioTab.ESTUDIO,
+                    resumePromptProject = null,
+                    pendingPlan = proj.journal.approvedPlan?.let { _ -> null },
+                    lastPromptStatus = "Abierto: ${proj.sheet.nombre}",
+                )
+            }
+            aplicarFichaEnMotor(proj.sheet)
+            val scenePath = proj.latestScenePath
+            if (!scenePath.isNullOrBlank() && _uiState.value.motorConectado) {
+                val resp = withContext(Dispatchers.IO) {
+                    cliente.llamar("sandbox_restore", JSONObject().put("ruta", scenePath))
+                }
+                registrarLog(
+                    "sandbox_restore",
+                    resp.ok,
+                    if (resp.ok) "Escena restaurada (${proj.sheet.nombre})" else (resp.error ?: "No se pudo restaurar"),
+                    resp.latenciaMs,
+                )
+                refrescarArbolEscena()
+            }
+        }
+    }
+
+    fun continuarProyectoInterrumpido() {
+        val proj = _uiState.value.resumePromptProject ?: return
+        _uiState.update { it.copy(resumePromptProject = null) }
+        abrirProyecto(proj.id)
+        val pending = proj.journal.pendingPrompt.trim()
+        if (pending.isNotEmpty() && proj.journal.wasInterrupted) {
+            _uiState.update {
+                it.copy(
+                    promptInput = pending,
+                    panelState = StudioPanelState.EXPANDIDO,
+                    workspaceSubTab = WorkspaceSubTab.PROMPT,
+                    lastPromptStatus = "Sesión restaurada para \"${proj.sheet.nombre}\"",
+                )
+            }
+        }
+    }
+
+    fun descartarBannerReanudacion() {
+        val proj = _uiState.value.resumePromptProject
+        _uiState.update { it.copy(resumePromptProject = null) }
+        if (proj != null && proj.journal.wasInterrupted && projectStore != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                projectStore.updateJournal(proj.id, proj.journal.copy(wasInterrupted = false))
+            }
+        }
+    }
+
+    fun duplicarProyecto(projectId: String) {
+        val store = projectStore ?: return
+        val proj = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            store.duplicateProject(projectId, "${proj.sheet.nombre} (copia)")
+        }
+    }
+
+    fun renombrarProyecto(projectId: String, nuevoNombre: String) {
+        val store = projectStore ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            store.renameProject(projectId, nuevoNombre)
+        }
+    }
+
+    fun eliminarProyecto(projectId: String) {
+        val store = projectStore ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            store.deleteProject(projectId)
+        }
+    }
+
+    fun crearPuntoDeControl(label: String? = null, phaseLabel: String = "Estudio") {
+        val store = projectStore ?: return
+        if (!_uiState.value.motorConectado) return
+        viewModelScope.launch {
+            val active = _uiState.value.activeProject ?: withContext(Dispatchers.IO) {
+                store.createProject(
+                    GameSheet(
+                        nombre = "Proyecto Estudio",
+                        calidad = com.unboundstudio.app.projects.GameQuality.fromId(_uiState.value.qualityProfile),
+                        pais = _uiState.value.llmConfig.userCountry,
+                    ),
+                )
+            }
+            val cpId = "cp_${System.currentTimeMillis()}"
+            val scenePath = "res://unbound/projects/${active.id}/$cpId.tscn"
+            val sandboxExists = _uiState.value.sceneNodes.any { it.ruta == "/root/VertilSandbox" || it.nombre == "VertilSandbox" }
+            val targetNode = if (sandboxExists) "/root/VertilSandbox" else ""
+            val saveResp = withContext(Dispatchers.IO) {
+                val args = JSONObject().put("ruta", scenePath)
+                if (targetNode.isNotEmpty()) args.put("nodo", targetNode)
+                cliente.llamar("resource_save", args)
+            }
+            registrarLog(
+                "resource_save",
+                saveResp.ok,
+                if (saveResp.ok) "Punto de control guardado: $scenePath" else (saveResp.error ?: "Error al guardar"),
+                saveResp.latenciaMs,
+            )
+            if (saveResp.ok) {
+                val cp = ProjectCheckpoint(
+                    id = cpId,
+                    label = label?.takeIf { it.isNotBlank() } ?: "Punto #${active.checkpoints.size + 1}",
+                    phaseLabel = phaseLabel,
+                    stepCount = _uiState.value.agentCurrentStep,
+                    createdAtMs = System.currentTimeMillis(),
+                    scenePath = scenePath,
+                    designDoc = active.designDoc,
+                    approvedPlanSummary = active.designDoc?.vision?.take(120),
+                )
+                withContext(Dispatchers.IO) {
+                    store.addCheckpoint(active.id, cp, active.designDoc)
+                }
+                _uiState.update { it.copy(lastPromptStatus = "Punto guardado: ${cp.label}") }
+            }
+        }
+    }
+
+    fun restaurarPuntoDeControl(projectId: String, checkpointId: String) {
+        val proj = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
+        val cp = proj.checkpoints.firstOrNull { it.id == checkpointId } ?: return
+        if (!_uiState.value.motorConectado) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { projectStore?.setActiveProject(projectId) }
+            val resp = withContext(Dispatchers.IO) {
+                cliente.llamar("sandbox_restore", JSONObject().put("ruta", cp.scenePath))
+            }
+            registrarLog(
+                "sandbox_restore",
+                resp.ok,
+                if (resp.ok) "Restaurado ${cp.label}" else (resp.error ?: "Error al restaurar"),
+                resp.latenciaMs,
+            )
+            if (resp.ok) {
+                _uiState.update {
+                    it.copy(
+                        activeTab = StudioTab.ESTUDIO,
+                        lastPromptStatus = "Restaurado: ${cp.label}",
+                    )
+                }
+                refrescarArbolEscena()
+            }
+        }
+    }
+
+    private fun aplicarFichaEnMotor(sheet: GameSheet) {
+        if (!_uiState.value.motorConectado) return
+        _uiState.update { it.copy(qualityProfile = sheet.calidad.bridgeProfile) }
+        viewModelScope.launch(Dispatchers.IO) {
+            cliente.llamar(
+                "quality_profile_configure",
+                JSONObject()
+                    .put("profile", sheet.calidad.bridgeProfile)
+                    .put("adaptive_enabled", _uiState.value.adaptiveFps)
+                    .put("target_fps", _uiState.value.targetFps),
+            )
+            val camAction = when (sheet.camara) {
+                GameCameraPreset.TOP_DOWN -> "top"
+                GameCameraPreset.FIXED -> "front"
+                else -> "perspective"
+            }
+            cliente.llamar(
+                "studio_camera_control",
+                JSONObject().put("accion", "preset").put("vista", camAction),
+            )
         }
     }
 
@@ -278,7 +588,192 @@ class StudioViewModel(
         agentJob = null
     }
 
-    fun ejecutarAgenteIa(promptOverride: String? = null) {
+    fun solicitarPlanAgente(promptOverride: String? = null, projectOverride: StudioProject? = null) {
+        val raw = (promptOverride ?: _uiState.value.promptInput).trim()
+        if (raw.isEmpty() || _uiState.value.isGeneratingPlan || _uiState.value.agentRunning) return
+        val cfg = _uiState.value.llmConfig
+        if (!cfg.isConfigured) {
+            _uiState.update {
+                it.copy(
+                    lastPromptStatus = "Configura tu API Key BYOK en IA y Motor para generar un plan.",
+                    agentStatusText = "Sin API Key BYOK configurada",
+                )
+            }
+            return
+        }
+
+        val activeProj = projectOverride ?: _uiState.value.activeProject
+        _uiState.update {
+            it.copy(
+                promptInput = "",
+                isGeneratingPlan = true,
+                panelState = StudioPanelState.EXPANDIDO,
+                workspaceSubTab = WorkspaceSubTab.PROMPT,
+                agentActionLabel = "Diseñando plan del juego…",
+                agentStatusText = "Generando documento de diseño…",
+                lastPromptStatus = "Proponiendo plan de diseño…",
+            )
+        }
+        appendAgentMessage(title = "Prompt", body = raw, isUser = true)
+
+        viewModelScope.launch {
+            val proj = activeProj ?: projectStore?.let { store ->
+                withContext(Dispatchers.IO) {
+                    store.createProject(
+                        GameSheet(
+                            nombre = raw.take(28).ifBlank { "Proyecto IA" },
+                            pais = cfg.userCountry,
+                        ),
+                    )
+                }
+            }
+            if (proj != null && projectStore != null) {
+                withContext(Dispatchers.IO) {
+                    projectStore.updateJournal(
+                        proj.id,
+                        proj.journal.copy(
+                            currentPhase = "Planificación",
+                            pendingPrompt = raw,
+                            wasInterrupted = true,
+                        ),
+                    )
+                }
+            }
+            val orchestrator = AgentOrchestrator(bridge = cliente, llmClient = llmClient)
+            val result = orchestrator.proposeDesignPlan(
+                prompt = raw,
+                config = cfg,
+                sheet = proj?.sheet,
+            )
+            result.onSuccess { doc ->
+                _uiState.update {
+                    it.copy(
+                        isGeneratingPlan = false,
+                        agentActionLabel = null,
+                        agentStatusText = "Plan listo · Revisa y aprueba para construir",
+                        lastPromptStatus = "Plan propuesto listo para aprobación",
+                        pendingPlan = PendingPlanState(
+                            prompt = raw,
+                            designDoc = doc,
+                            projectId = proj?.id,
+                        ),
+                    )
+                }
+                appendAgentMessage(
+                    title = "Propuesta de diseño",
+                    body = doc.resumenLegible(),
+                )
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isGeneratingPlan = false,
+                        agentActionLabel = null,
+                        agentStatusText = "Error generando plan: ${err.message}",
+                        lastPromptStatus = err.message ?: "Error al proponer plan",
+                    )
+                }
+                appendAgentMessage(
+                    title = "Error de planificación",
+                    body = err.message ?: "No se pudo generar el plan.",
+                    isError = true,
+                )
+            }
+        }
+    }
+
+    fun reajustarPlan(feedback: String) {
+        val pending = _uiState.value.pendingPlan ?: return
+        val cleanFeedback = feedback.trim()
+        if (cleanFeedback.isEmpty() || _uiState.value.isGeneratingPlan) return
+        val cfg = _uiState.value.llmConfig
+        val proj = _uiState.value.projects.firstOrNull { it.id == pending.projectId } ?: _uiState.value.activeProject
+
+        _uiState.update {
+            it.copy(
+                isGeneratingPlan = true,
+                pendingPlan = pending.copy(isAdjusting = true),
+                agentStatusText = "Ajustando plan según tu comentario…",
+            )
+        }
+        appendAgentMessage(title = "Ajuste pedido", body = cleanFeedback, isUser = true)
+
+        viewModelScope.launch {
+            val orchestrator = AgentOrchestrator(bridge = cliente, llmClient = llmClient)
+            val res = orchestrator.proposeDesignPlan(
+                prompt = pending.prompt,
+                config = cfg,
+                sheet = proj?.sheet,
+                feedback = cleanFeedback,
+                previousDoc = pending.designDoc,
+            )
+            res.onSuccess { doc ->
+                _uiState.update {
+                    it.copy(
+                        isGeneratingPlan = false,
+                        agentStatusText = "Plan actualizado · Aprueba para construir",
+                        pendingPlan = pending.copy(designDoc = doc, isAdjusting = false),
+                    )
+                }
+                appendAgentMessage(title = "Plan ajustado", body = doc.resumenLegible())
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isGeneratingPlan = false,
+                        pendingPlan = pending.copy(isAdjusting = false),
+                        agentStatusText = "Error ajustando plan: ${err.message}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun aprobarPlanYConstruir() {
+        val pending = _uiState.value.pendingPlan ?: return
+        val proj = _uiState.value.projects.firstOrNull { it.id == pending.projectId } ?: _uiState.value.activeProject
+        _uiState.update { it.copy(pendingPlan = null) }
+        if (proj != null && projectStore != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                projectStore.updateJournal(
+                    proj.id,
+                    proj.journal.copy(
+                        currentPhase = "Construcción aprobada",
+                        pendingPrompt = pending.prompt,
+                        approvedPlan = pending.designDoc,
+                        wasInterrupted = true,
+                    ),
+                )
+            }
+        }
+        ejecutarAgenteIa(
+            promptOverride = pending.prompt,
+            sheetOverride = proj?.sheet,
+            approvedDesign = pending.designDoc,
+        )
+    }
+
+    fun cancelarPlanPendiente() {
+        val pending = _uiState.value.pendingPlan
+        _uiState.update {
+            it.copy(
+                pendingPlan = null,
+                agentStatusText = "Plan descartado",
+                lastPromptStatus = "Plan descartado por el usuario",
+            )
+        }
+        val projId = pending?.projectId ?: _uiState.value.activeProjectId
+        val proj = _uiState.value.projects.firstOrNull { it.id == projId }
+        if (proj != null && projectStore != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                projectStore.updateJournal(proj.id, proj.journal.copy(wasInterrupted = false, pendingPrompt = ""))
+            }
+        }
+    }
+
+    fun ejecutarAgenteIa(
+        promptOverride: String? = null,
+        sheetOverride: GameSheet? = null,
+        approvedDesign: DesignDocument? = null,
+    ) {
         val raw = (promptOverride ?: _uiState.value.promptInput).trim()
         if (raw.isEmpty() || !_uiState.value.motorConectado || _uiState.value.agentRunning) return
 
@@ -291,6 +786,24 @@ class StudioViewModel(
                 )
             }
             return
+        }
+
+        val activeProj = _uiState.value.activeProject
+        val effectiveSheet = sheetOverride ?: activeProj?.sheet
+        val effectiveDesign = approvedDesign ?: activeProj?.designDoc
+
+        if (activeProj != null && projectStore != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                projectStore.updateJournal(
+                    activeProj.id,
+                    activeProj.journal.copy(
+                        currentPhase = "Construyendo",
+                        pendingPrompt = raw,
+                        approvedPlan = effectiveDesign ?: activeProj.journal.approvedPlan,
+                        wasInterrupted = true,
+                    ),
+                )
+            }
         }
 
         agentJob?.cancel()
@@ -309,11 +822,13 @@ class StudioViewModel(
                 lastPromptStatus = "Agente IA construyendo en vivo…",
             )
         }
-        appendAgentMessage(title = "Prompt", body = raw, isUser = true)
+        if (approvedDesign == null) {
+            appendAgentMessage(title = "Prompt", body = raw, isUser = true)
+        }
 
         val orchestrator = AgentOrchestrator(bridge = cliente, llmClient = llmClient)
         agentJob = viewModelScope.launch {
-            orchestrator.run(raw, cfg).collect { event ->
+            orchestrator.run(raw, cfg, effectiveSheet, effectiveDesign).collect { event ->
                 when (event) {
                     is AgentEvent.Started -> {
                         _uiState.update {
@@ -324,6 +839,7 @@ class StudioViewModel(
                             )
                         }
                     }
+                    is AgentEvent.PlanProposed -> Unit
                     is AgentEvent.Thinking -> {
                         _uiState.update {
                             it.copy(
@@ -391,6 +907,12 @@ class StudioViewModel(
                             body = event.finalMessage,
                         )
                         refrescarArbolEscena()
+                        if (_uiState.value.activeProjectId != null) {
+                            crearPuntoDeControl(
+                                label = "Construcción (${event.stepsUsed} pasos)",
+                                phaseLabel = "Verificado",
+                            )
+                        }
                     }
                     is AgentEvent.Failed -> {
                         _uiState.update {
@@ -445,12 +967,11 @@ class StudioViewModel(
 
     /**
      * Traduce la instrucción del estudio a llamadas reales al puente Godot 4.8.
-     * Si el usuario configuró una clave BYOK, ejecuta el orquestador Tool-Calling de Fase 4.
-     * Todo cambio impacta directamente el árbol vivo de GodotFragment (sin simulaciones).
+     * Si el usuario configuró una clave BYOK, propone plan (si está activado) o ejecuta el orquestador.
      */
     fun enviarPromptEstudio() {
         val raw = _uiState.value.promptInput.trim()
-        if (raw.isEmpty() || !_uiState.value.motorConectado || _uiState.value.ocupado) return
+        if (raw.isEmpty() || !_uiState.value.motorConectado || _uiState.value.ocupado || _uiState.value.isGeneratingPlan) return
 
         val lower = raw.lowercase()
         if (lower == "stop" || lower == "detener") {
@@ -459,7 +980,7 @@ class StudioViewModel(
             return
         }
 
-        // Soporte directo de comando "<herramienta> {json}" sobre las 62 herramientas
+        // Soporte directo de comando "<herramienta> {json}" sobre las 64 herramientas
         val spaceIdx = raw.indexOf(' ')
         if (spaceIdx > 0) {
             val maybeTool = raw.substring(0, spaceIdx).trim()
@@ -474,9 +995,13 @@ class StudioViewModel(
             }
         }
 
-        // Modo Fase 4: si hay API Key BYOK configurada, delegar al Orquestador Tool-Calling
+        // Modo Fase 4/5: si hay API Key BYOK configurada, proponer plan previo (si está activado) o construir directo
         if (_uiState.value.llmConfig.isConfigured) {
-            ejecutarAgenteIa(raw)
+            if (_uiState.value.llmConfig.planBeforeBuild) {
+                solicitarPlanAgente(raw)
+            } else {
+                ejecutarAgenteIa(raw)
+            }
             return
         }
 
@@ -1098,6 +1623,7 @@ class StudioViewModelFactory(
     private val puenteListo: () -> Boolean,
     private val settingsStore: LlmSettingsRepository? = null,
     private val llmClient: LlmProviderClient = LlmProviderClient(),
+    private val projectStore: ProjectRepository? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1106,6 +1632,7 @@ class StudioViewModelFactory(
             puenteListo = puenteListo,
             settingsStore = settingsStore,
             llmClient = llmClient,
+            projectStore = projectStore,
         ) as T
     }
 }

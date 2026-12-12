@@ -2,6 +2,8 @@ package com.unboundstudio.app.ui.studio
 
 import com.unboundstudio.app.agent.ConnectionTestResult
 import com.unboundstudio.app.agent.LlmConfig
+import com.unboundstudio.app.projects.DesignDocument
+import com.unboundstudio.app.projects.StudioProject
 
 enum class StudioTab(val etiqueta: String) {
     ESTUDIO("Estudio"),
@@ -55,6 +57,13 @@ data class AgentChatEntry(
     val isError: Boolean = false,
 )
 
+data class PendingPlanState(
+    val prompt: String,
+    val designDoc: DesignDocument,
+    val projectId: String? = null,
+    val isAdjusting: Boolean = false,
+)
+
 data class StudioUiState(
     val motorConectado: Boolean = false,
     val estadoMotor: String = "Arrancando motor Godot 4.8…",
@@ -97,4 +106,14 @@ data class StudioUiState(
     val agentMessages: List<AgentChatEntry> = emptyList(),
     val testingLlmConnection: Boolean = false,
     val connectionTestResult: ConnectionTestResult? = null,
-)
+    val projects: List<StudioProject> = emptyList(),
+    val activeProjectId: String? = null,
+    val resumePromptProject: StudioProject? = null,
+    val pendingPlan: PendingPlanState? = null,
+    val isGeneratingPlan: Boolean = false,
+    val showProjectSheetDialog: Boolean = false,
+    val editingProjectForSheet: StudioProject? = null,
+) {
+    val activeProject: StudioProject?
+        get() = projects.firstOrNull { it.id == activeProjectId }
+}

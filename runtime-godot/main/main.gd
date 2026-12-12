@@ -10,12 +10,15 @@ const STUDIO_KEY_LIGHT_NAME := "StudioKeyLight"
 const STUDIO_FILL_LIGHT_NAME := "StudioFillLight"
 const STUDIO_GRID_NAME := "StudioGrid"
 const STUDIO_CAM_NAME := "StudioOrbitCamera"
+const MIN_ORBIT_DISTANCE := 0.5
+const MAX_ORBIT_DISTANCE := 10000.0
 
 var _studio_env_node: WorldEnvironment = null
 var _studio_env_res: Environment = null
 var _studio_key_light: DirectionalLight3D = null
 var _studio_fill_light: DirectionalLight3D = null
 var _studio_grid: MeshInstance3D = null
+var _studio_grid_mat: ShaderMaterial = null
 var _studio_cam: Camera3D = null
 
 # Estado de cámara orbital estilo Blender (Y-up)
@@ -75,6 +78,7 @@ func _construir_entorno_estudio() -> void:
 	_studio_key_light.light_energy = 1.25
 	_studio_key_light.shadow_enabled = true
 	_studio_key_light.shadow_bias = 0.04
+	_studio_key_light.directional_shadow_max_distance = 180.0
 	_studio_key_light.rotation_degrees = Vector3(-42.0, 34.0, 0.0)
 	add_child(_studio_key_light)
 
@@ -86,64 +90,115 @@ func _construir_entorno_estudio() -> void:
 	_studio_fill_light.rotation_degrees = Vector3(22.0, -140.0, 0.0)
 	add_child(_studio_fill_light)
 
-	# 3. Grilla espacial 3D con ejes X (ámbar/rojo) y Z (azul/plata) estilo Blender
-	_studio_grid = _crear_grilla_estudio(32, 1.0)
+	# 3. Grilla espacial infinita basada en Shader (sin límites fijos ni colisión)
+	_studio_grid = _crear_grilla_estudio()
 	_studio_grid.name = STUDIO_GRID_NAME
 	add_child(_studio_grid)
 
-	# 4. Cámara orbital de estudio
+	# 4. Cámara orbital de estudio (rango amplio para mundos abiertos)
 	_studio_cam = Camera3D.new()
 	_studio_cam.name = STUDIO_CAM_NAME
 	_studio_cam.fov = 52.0
 	_studio_cam.near = 0.05
-	_studio_cam.far = 600.0
+	_studio_cam.far = 4000.0
 	_studio_cam.current = true
 	add_child(_studio_cam)
 	_actualizar_transform_camara(1.0)
 
 
-func _crear_grilla_estudio(half_extent: int, step: float) -> MeshInstance3D:
-	var mesh := ImmediateMesh.new()
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.vertex_color_use_as_albedo = true
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+func _crear_grilla_estudio() -> MeshInstance3D:
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
 
-	mesh.surface_begin(Mesh.PRIMITIVE_LINES, mat)
-	var limit := float(half_extent) * step
-	for i in range(-half_extent, half_extent + 1):
-		var pos := float(i) * step
-		var is_major := (i % 5 == 0)
-		var col_minor := Color(0.28, 0.33, 0.42, 0.30)
-		var col_major := Color(0.42, 0.48, 0.60, 0.55)
+uniform vec3 grid_camera_pos = vec3(0.0, 0.0, 0.0);
+uniform float grid_fade_radius = 260.0;
+uniform float grid_distance = 12.0;
+uniform vec4 minor_color : source_color = vec4(0.30, 0.36, 0.46, 0.28);
+uniform vec4 major_color : source_color = vec4(0.46, 0.54, 0.68, 0.52);
+uniform vec4 macro_color : source_color = vec4(0.60, 0.68, 0.82, 0.64);
+uniform vec4 axis_x_color : source_color = vec4(1.0, 0.48, 0.05, 0.92);
+uniform vec4 axis_z_color : source_color = vec4(0.36, 0.68, 0.98, 0.90);
 
-		# Líneas paralelas al eje Z (X constante)
-		if i == 0:
-			# Eje Z positivo/negativo en azul-plata
-			mesh.surface_set_color(Color(0.36, 0.68, 0.98, 0.88))
-		else:
-			mesh.surface_set_color(col_major if is_major else col_minor)
-		mesh.surface_add_vertex(Vector3(pos, 0.0, -limit))
-		mesh.surface_add_vertex(Vector3(pos, 0.0, limit))
+varying vec3 v_world_pos;
 
-		# Líneas paralelas al eje X (Z constante)
-		if i == 0:
-			# Eje X en naranja/ámbar de VertilRealms
-			mesh.surface_set_color(Color(1.0, 0.48, 0.05, 0.92))
-		else:
-			mesh.surface_set_color(col_major if is_major else col_minor)
-		mesh.surface_add_vertex(Vector3(-limit, 0.0, pos))
-		mesh.surface_add_vertex(Vector3(limit, 0.0, pos))
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
 
-	# Pequeño marcador vertical del eje Y en el origen
-	mesh.surface_set_color(Color(0.22, 0.85, 0.62, 0.75))
-	mesh.surface_add_vertex(Vector3(0.0, 0.0, 0.0))
-	mesh.surface_add_vertex(Vector3(0.0, 1.5, 0.0))
-	mesh.surface_end()
+float grid_line(vec2 coord, float step_size, float thickness) {
+	vec2 scaled = coord / step_size;
+	vec2 deriv = max(fwidth(scaled), vec2(0.0001));
+	vec2 grid = abs(fract(scaled - 0.5) - 0.5) / (deriv * thickness);
+	float line = min(grid.x, grid.y);
+	return 1.0 - min(line, 1.0);
+}
+
+void fragment() {
+	vec2 xz = v_world_pos.xz;
+
+	// Tres niveles de subdivisión según distancia para evitar moiré y dar escala en mundos grandes
+	float l1 = grid_line(xz, 1.0, 1.05) * (1.0 - smoothstep(45.0, 150.0, grid_distance));
+	float l10 = grid_line(xz, 10.0, 1.25) * (1.0 - smoothstep(450.0, 1600.0, grid_distance));
+	float l100 = grid_line(xz, 100.0, 1.45) * smoothstep(65.0, 220.0, grid_distance);
+
+	vec3 out_rgb = vec3(0.0);
+	float out_a = 0.0;
+
+	if (l1 > 0.001) {
+		out_rgb = minor_color.rgb;
+		out_a = l1 * minor_color.a;
+	}
+	if (l10 > 0.001) {
+		out_rgb = mix(out_rgb, major_color.rgb, l10);
+		out_a = max(out_a, l10 * major_color.a);
+	}
+	if (l100 > 0.001) {
+		out_rgb = mix(out_rgb, macro_color.rgb, l100);
+		out_a = max(out_a, l100 * macro_color.a);
+	}
+
+	// Ejes globales X (ámbar VertilRealms, z == 0) y Z (azul-plata, x == 0)
+	vec2 axis_deriv = max(fwidth(xz), vec2(0.0001));
+	float axis_x = 1.0 - min(abs(xz.y) / (axis_deriv.y * 1.9), 1.0);
+	float axis_z = 1.0 - min(abs(xz.x) / (axis_deriv.x * 1.9), 1.0);
+	if (axis_x > 0.001) {
+		out_rgb = mix(out_rgb, axis_x_color.rgb, axis_x);
+		out_a = max(out_a, axis_x * axis_x_color.a);
+	}
+	if (axis_z > 0.001) {
+		out_rgb = mix(out_rgb, axis_z_color.rgb, axis_z);
+		out_a = max(out_a, axis_z * axis_z_color.a);
+	}
+
+	// Degradación radial progresiva desde la cámara y suavizado hacia el horizonte
+	float dist_cam = length(xz - grid_camera_pos.xz);
+	float radial_fade = 1.0 - smoothstep(grid_fade_radius * 0.22, grid_fade_radius, dist_cam);
+	vec3 to_cam_vec = grid_camera_pos - v_world_pos;
+	float to_cam_len = max(length(to_cam_vec), 0.0001);
+	float horizon_fade = smoothstep(0.015, 0.14, abs(to_cam_vec.y) / to_cam_len);
+
+	float final_alpha = out_a * radial_fade * (0.35 + 0.65 * horizon_fade);
+	if (final_alpha < 0.003) {
+		discard;
+	}
+	ALBEDO = out_rgb;
+	ALPHA = final_alpha;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	_studio_grid_mat = mat
+
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(2.0, 2.0)
 
 	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
+	mi.mesh = plane
+	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 512.0
 	return mi
 
 
@@ -179,8 +234,31 @@ func _actualizar_transform_camara(factor: float) -> void:
 		cos(_yaw) * cos_p
 	) * _distance
 	_studio_cam.global_position = _target + offset
+	_studio_cam.far = clampf(maxf(4000.0, _distance * 6.0), 4000.0, 32000.0)
+	_studio_cam.near = clampf(_distance * 0.001, 0.05, 2.5)
 	if _studio_cam.global_position.distance_to(_target) > 0.005:
 		_studio_cam.look_at(_target, Vector3.UP)
+
+	if _studio_key_light != null and is_instance_valid(_studio_key_light):
+		_studio_key_light.directional_shadow_max_distance = clampf(_distance * 3.5, 150.0, 2500.0)
+
+	_actualizar_grid_infinito()
+
+
+func _actualizar_grid_infinito() -> void:
+	if _studio_grid == null or not is_instance_valid(_studio_grid) or _studio_cam == null:
+		return
+	var cam_pos := _studio_cam.global_position
+	var fade_radius := clampf(maxf(_distance * 4.5, absf(cam_pos.y) * 6.0 + 260.0), 260.0, 12000.0)
+	var plane_half_extent := clampf(fade_radius * 1.45, 400.0, 18000.0)
+
+	_studio_grid.global_position = Vector3(cam_pos.x, -0.002, cam_pos.z)
+	_studio_grid.scale = Vector3(plane_half_extent, 1.0, plane_half_extent)
+
+	if _studio_grid_mat != null:
+		_studio_grid_mat.set_shader_parameter("grid_camera_pos", cam_pos)
+		_studio_grid_mat.set_shader_parameter("grid_fade_radius", fade_radius)
+		_studio_grid_mat.set_shader_parameter("grid_distance", _distance)
 
 
 func _esta_jugando() -> bool:
@@ -283,14 +361,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			var mid := (p0 + p1) * 0.5
 			if _prev_pinch_dist > 1.0:
 				var ratio := _prev_pinch_dist / maxf(1.0, dist)
-				_desired_distance = clampf(_desired_distance * ratio, 1.5, 120.0)
+				_desired_distance = clampf(_desired_distance * ratio, MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE)
 				_aplicar_paneo(mid - _prev_mid)
 			_prev_pinch_dist = dist
 			_prev_mid = mid
 	elif event is InputEventMagnifyGesture:
 		var mg := event as InputEventMagnifyGesture
 		_auto_frame_enabled = false
-		_desired_distance = clampf(_desired_distance / maxf(0.2, mg.factor), 1.5, 120.0)
+		_desired_distance = clampf(_desired_distance / maxf(0.2, mg.factor), MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_LEFT:
@@ -299,10 +377,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_pan_mouse_active = mb.pressed
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			_auto_frame_enabled = false
-			_desired_distance = clampf(_desired_distance * 0.88, 1.5, 120.0)
+			_desired_distance = clampf(_desired_distance * 0.88, MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			_auto_frame_enabled = false
-			_desired_distance = clampf(_desired_distance * 1.14, 1.5, 120.0)
+			_desired_distance = clampf(_desired_distance * 1.14, MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE)
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _pan_mouse_active:
@@ -335,10 +413,13 @@ func notificar_mutacion_puente(herramienta: String, _args: Dictionary) -> void:
 		return
 	var mutaciones_espaciales := [
 		"node_create",
+		"node_delete",
+		"node_reparent",
 		"node_set_property",
 		"multimesh_populate",
 		"chunk_stream_configure",
 		"particles_emit_setup",
+		"sandbox_restore",
 	]
 	if mutaciones_espaciales.has(herramienta):
 		enfocar_escena_activa(false)
@@ -357,8 +438,8 @@ func ejecutar_comando_camara(args: Dictionary) -> Dictionary:
 			_desired_pitch = clampf(_desired_pitch + float(args.get("dpitch", 0.0)), -1.42, 0.35)
 		"zoom":
 			_auto_frame_enabled = false
-			var factor := clampf(float(args.get("factor", 0.85)), 0.25, 4.0)
-			_desired_distance = clampf(_desired_distance * factor, 1.5, 120.0)
+			var factor := clampf(float(args.get("factor", 0.85)), 0.05, 25.0)
+			_desired_distance = clampf(_desired_distance * factor, MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE)
 		"pan":
 			_auto_frame_enabled = false
 			_aplicar_paneo(Vector2(float(args.get("dx", 0.0)), float(args.get("dy", 0.0))))
@@ -395,6 +476,10 @@ func ejecutar_comando_camara(args: Dictionary) -> Dictionary:
 		"distance": _desired_distance,
 		"yaw": _desired_yaw,
 		"pitch": _desired_pitch,
+		"far": _studio_cam.far if _studio_cam != null else 4000.0,
+		"near": _studio_cam.near if _studio_cam != null else 0.05,
+		"infinite_grid": true,
+		"max_orbit_distance": MAX_ORBIT_DISTANCE,
 		"grid_visible": _grid_visible,
 		"prefer_game_camera": _prefer_game_camera,
 	}
@@ -418,10 +503,18 @@ func enfocar_ruta_o_sandbox(ruta: String, force_snap: bool = true) -> Dictionary
 		_desired_distance = 12.0
 		if force_snap:
 			_actualizar_transform_camara(1.0)
-		return { "ok": true, "framed": "origin" }
+		return {
+			"ok": true,
+			"framed": "origin",
+			"distance": _desired_distance,
+			"far": _studio_cam.far if _studio_cam != null else 4000.0,
+			"infinite_grid": true,
+		}
 
-	var pts: Array[Vector3] = []
-	_recolectar_posiciones_3d(target_root, pts)
+	var visual_pts: Array[Vector3] = []
+	var fallback_pts: Array[Vector3] = []
+	_recolectar_posiciones_3d(target_root, visual_pts, fallback_pts)
+	var pts := visual_pts if not visual_pts.is_empty() else fallback_pts
 	if pts.is_empty():
 		if target_root is Node3D:
 			_desired_target = (target_root as Node3D).global_position
@@ -436,7 +529,7 @@ func enfocar_ruta_o_sandbox(ruta: String, force_snap: bool = true) -> Dictionary
 			max_v = Vector3(maxf(max_v.x, p.x), maxf(max_v.y, p.y), maxf(max_v.z, p.z))
 		_desired_target = (min_v + max_v) * 0.5
 		var extent := max_v.distance_to(min_v)
-		_desired_distance = clampf(maxf(8.5, extent * 1.45), 5.0, 95.0)
+		_desired_distance = clampf(maxf(8.5, extent * 1.35), 2.0, 8000.0)
 
 	if force_snap:
 		_actualizar_transform_camara(1.0)
@@ -444,17 +537,30 @@ func enfocar_ruta_o_sandbox(ruta: String, force_snap: bool = true) -> Dictionary
 		"ok": true,
 		"framed": str(target_root.get_path()),
 		"distance": _desired_distance,
+		"far": _studio_cam.far if _studio_cam != null else 4000.0,
+		"infinite_grid": true,
 	}
 
 
-func _recolectar_posiciones_3d(nodo: Node, out: Array[Vector3]) -> void:
+func _recolectar_posiciones_3d(nodo: Node, visual_out: Array[Vector3], fallback_out: Array[Vector3]) -> void:
 	if nodo is VisualInstance3D and nodo != _studio_grid:
 		var vi := nodo as VisualInstance3D
 		var aabb := vi.get_aabb()
 		var xf := vi.global_transform
-		out.append(xf * aabb.position)
-		out.append(xf * (aabb.position + aabb.size))
-	elif nodo is Node3D and nodo.get_child_count() == 0:
-		out.append((nodo as Node3D).global_position)
+		if aabb.size == Vector3.ZERO:
+			visual_out.append(xf.origin)
+		else:
+			var p := aabb.position
+			var e := aabb.position + aabb.size
+			visual_out.append(xf * Vector3(p.x, p.y, p.z))
+			visual_out.append(xf * Vector3(e.x, p.y, p.z))
+			visual_out.append(xf * Vector3(p.x, e.y, p.z))
+			visual_out.append(xf * Vector3(e.x, e.y, p.z))
+			visual_out.append(xf * Vector3(p.x, p.y, e.z))
+			visual_out.append(xf * Vector3(e.x, p.y, e.z))
+			visual_out.append(xf * Vector3(p.x, e.y, e.z))
+			visual_out.append(xf * Vector3(e.x, e.y, e.z))
+	elif nodo is Node3D and not (nodo is Light3D) and not (nodo is Camera3D) and nodo.get_child_count() == 0:
+		fallback_out.append((nodo as Node3D).global_position)
 	for c in nodo.get_children():
-		_recolectar_posiciones_3d(c, out)
+		_recolectar_posiciones_3d(c, visual_out, fallback_out)

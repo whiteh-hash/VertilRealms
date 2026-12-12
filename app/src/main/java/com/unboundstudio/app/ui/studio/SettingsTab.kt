@@ -106,6 +106,10 @@ fun SettingsTab(state: StudioUiState, vm: StudioViewModel) {
             }
 
             item {
+                PlanningAndRegionCard(state = state, vm = vm)
+            }
+
+            item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -499,5 +503,60 @@ private fun AudioBusRow(
             enabled = enabled,
             valueRange = 0f..1f,
         )
+    }
+}
+
+@Composable
+private fun PlanningAndRegionCard(state: StudioUiState, vm: StudioViewModel) {
+    val cfg = state.llmConfig
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Flujo del Director y Región", style = MaterialTheme.typography.titleMedium)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Proponer plan antes de construir", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Muestra el diseño para aprobarlo antes de modificar Godot",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = cfg.planBeforeBuild,
+                    onCheckedChange = { vm.updateLlmConfig(planBeforeBuild = it) },
+                    modifier = Modifier.testTag("byok_plan_before_build_switch"),
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("País (licencia de generadores 3D)", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("ES", "MX", "AR", "CO", "US", "GB", "FR").forEach { code ->
+                        FilterChip(
+                            selected = cfg.userCountry.equals(code, ignoreCase = true),
+                            onClick = { vm.updateLlmConfig(userCountry = code) },
+                            modifier = Modifier.testTag("settings_country_$code"),
+                            label = { Text(code, style = MaterialTheme.typography.labelMedium) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }

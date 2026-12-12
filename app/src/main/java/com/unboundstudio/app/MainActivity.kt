@@ -8,6 +8,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.unboundstudio.app.agent.LlmSettingsStore
 import com.unboundstudio.app.bridge.GodotBridgeClient
 import com.unboundstudio.app.bridge.UnboundBridgePlugin
+import com.unboundstudio.app.projects.FileProjectStore
 import com.unboundstudio.app.ui.studio.VertilRealmsApp
 import org.godotengine.godot.Godot
 import org.godotengine.godot.GodotFragment
@@ -55,6 +56,7 @@ class MainActivity : AppCompatActivity(), GodotHost {
                 cliente = GodotBridgeClient(bridgePlugin!!),
                 puenteListo = { bridgePlugin?.listo() ?: false },
                 settingsStore = LlmSettingsStore(applicationContext),
+                projectStore = FileProjectStore(applicationContext),
             )
         }
     }

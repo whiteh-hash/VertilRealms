@@ -1,5 +1,6 @@
 package com.unboundstudio.app.agent
 
+import com.unboundstudio.app.projects.DesignDocument
 import org.json.JSONObject
 
 enum class LlmProviderType(
@@ -54,6 +55,8 @@ data class LlmConfig(
     val maxSteps: Int = 200,
     val responseLanguage: String = "es",
     val toolScope: AgentToolScope = AgentToolScope.AUTO,
+    val planBeforeBuild: Boolean = false,
+    val userCountry: String = "ES",
 ) {
     val isConfigured: Boolean
         get() = apiKey.isNotBlank() && model.isNotBlank() && baseUrl.isNotBlank()
@@ -109,6 +112,11 @@ sealed class AgentEvent {
         val model: String,
         val toolCount: Int,
         val maxSteps: Int,
+    ) : AgentEvent()
+
+    data class PlanProposed(
+        val designDoc: DesignDocument,
+        val prompt: String,
     ) : AgentEvent()
 
     data class Thinking(val step: Int, val maxSteps: Int) : AgentEvent()

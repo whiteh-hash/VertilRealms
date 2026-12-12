@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -112,6 +113,16 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
             }
         }
 
+        state.pendingPlan?.let { pending ->
+            PlanApprovalCard(
+                pending = pending,
+                isBusy = state.isGeneratingPlan || state.agentRunning,
+                onApprove = { vm.aprobarPlanYConstruir() },
+                onAdjust = { feedback -> vm.reajustarPlan(feedback) },
+                onCancel = { vm.cancelarPlanPendiente() },
+            )
+        }
+
         OutlinedTextField(
             value = state.promptInput,
             onValueChange = { vm.updatePromptInput(it) },
@@ -128,7 +139,7 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
                 .testTag("workspace_prompt_input"),
         )
 
-        if (state.agentRunning) {
+        if (state.agentRunning || state.isGeneratingPlan) {
             Button(
                 onClick = { vm.detenerAgenteIa() },
                 colors = ButtonDefaults.buttonColors(
@@ -169,10 +180,10 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
                     modifier = Modifier.padding(end = 6.dp).size(16.dp),
                 )
                 Text(
-                    text = if (state.llmConfig.isConfigured) {
-                        "Construir con Director IA"
-                    } else {
-                        "Construir en viewport"
+                    text = when {
+                        state.llmConfig.isConfigured && state.llmConfig.planBeforeBuild -> "Proponer plan con Director IA"
+                        state.llmConfig.isConfigured -> "Construir con Director IA"
+                        else -> "Construir en viewport"
                     },
                     style = MaterialTheme.typography.labelMedium,
                 )
@@ -266,7 +277,35 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (state.llmConfig.isConfigured) {
+                FilterChip(
+                    selected = state.llmConfig.planBeforeBuild,
+                    onClick = { vm.togglePlanBeforeBuild() },
+                    modifier = Modifier.testTag("workspace_plan_toggle_chip"),
+                    label = { Text("Plan previo", style = MaterialTheme.typography.labelMedium) },
+                )
+            }
+            FilterChip(
+                selected = false,
+                onClick = { vm.crearPuntoDeControl() },
+                enabled = state.motorConectado && !state.ocupado,
+                modifier = Modifier.testTag("workspace_save_checkpoint_button"),
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.BookmarkAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                },
+                label = {
+                    Text(
+                        text = state.activeProject?.let { "Guardar (${it.checkpoints.size})" } ?: "Guardar punto",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                },
+            )
             FilterChip(
                 selected = false,
                 onClick = { vm.construirMundoStreamingFase3() },

@@ -1,6 +1,7 @@
 package com.unboundstudio.app.agent
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -25,6 +26,8 @@ class LlmSettingsStore(private val context: Context) : LlmSettingsRepository {
         val MAX_STEPS = intPreferencesKey("max_steps")
         val RESPONSE_LANGUAGE = stringPreferencesKey("response_language")
         val TOOL_SCOPE = stringPreferencesKey("tool_scope")
+        val PLAN_BEFORE_BUILD = booleanPreferencesKey("plan_before_build")
+        val USER_COUNTRY = stringPreferencesKey("user_country")
     }
 
     override val configFlow: Flow<LlmConfig> = context.llmSettingsDataStore.data.map { prefs ->
@@ -37,6 +40,8 @@ class LlmSettingsStore(private val context: Context) : LlmSettingsRepository {
             maxSteps = (prefs[Keys.MAX_STEPS] ?: 200).coerceIn(50, 500),
             responseLanguage = prefs[Keys.RESPONSE_LANGUAGE] ?: "es",
             toolScope = AgentToolScope.fromId(prefs[Keys.TOOL_SCOPE]),
+            planBeforeBuild = prefs[Keys.PLAN_BEFORE_BUILD] ?: true,
+            userCountry = prefs[Keys.USER_COUNTRY]?.takeIf { it.isNotBlank() } ?: "ES",
         )
     }
 
@@ -49,6 +54,8 @@ class LlmSettingsStore(private val context: Context) : LlmSettingsRepository {
             prefs[Keys.MAX_STEPS] = config.normalizedMaxSteps()
             prefs[Keys.RESPONSE_LANGUAGE] = config.responseLanguage
             prefs[Keys.TOOL_SCOPE] = config.toolScope.id
+            prefs[Keys.PLAN_BEFORE_BUILD] = config.planBeforeBuild
+            prefs[Keys.USER_COUNTRY] = config.userCountry
         }
     }
 }
