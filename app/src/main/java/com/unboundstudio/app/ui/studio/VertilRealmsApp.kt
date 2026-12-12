@@ -1,0 +1,278 @@
+package com.unboundstudio.app.ui.studio
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.unboundstudio.app.agent.LlmProviderClient
+import com.unboundstudio.app.agent.LlmSettingsRepository
+import com.unboundstudio.app.bridge.BridgeGateway
+import com.unboundstudio.app.ui.theme.VertilRealmsMark
+import com.unboundstudio.app.ui.theme.VertilRealmsTheme
+
+@Composable
+fun VertilRealmsApp(
+    cliente: BridgeGateway,
+    puenteListo: () -> Boolean,
+    settingsStore: LlmSettingsRepository? = null,
+    llmClient: LlmProviderClient = LlmProviderClient(),
+) {
+    val vm: StudioViewModel = viewModel(
+        factory = StudioViewModelFactory(
+            cliente = cliente,
+            puenteListo = puenteListo,
+            settingsStore = settingsStore,
+            llmClient = llmClient,
+        ),
+    )
+    val state by vm.uiState.collectAsStateWithLifecycle()
+
+    val view = LocalView.current
+    DisposableEffect(state.immersiveMode, view) {
+        val activity = view.context.findActivity()
+        val window = activity?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (state.immersiveMode) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            val restoreWindow = view.context.findActivity()?.window
+            if (restoreWindow != null && state.immersiveMode) {
+                WindowCompat.getInsetsController(restoreWindow, view)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    VertilRealmsTheme {
+        BackHandler(enabled = state.immersiveMode || state.activeTab != StudioTab.INICIO) {
+            if (state.immersiveMode) {
+                vm.setImmersiveMode(false)
+            } else {
+                vm.selectTab(StudioTab.INICIO)
+            }
+        }
+
+        if (state.immersiveMode) {
+            // Modo Inmersivo: oculta navegación y herramientas de edición para probar Godot sin distracciones.
+            // La superficie completa no consume eventos táctiles; solo el botón discreto de salida recibe clics.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(12.dp)
+                    .testTag("immersive_mode_overlay"),
+            ) {
+                Surface(
+                    onClick = { vm.setImmersiveMode(false) },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .minimumInteractiveComponentSize()
+                        .testTag("immersive_exit_button"),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloseFullscreen,
+                            contentDescription = "Salir del modo inmersivo",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Salir inmersivo",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+            return@VertilRealmsTheme
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWide = maxWidth >= 600.dp || maxWidth > maxHeight
+            val isViewportTransparent = state.activeTab == StudioTab.ESTUDIO
+
+            val contentBg = if (isViewportTransparent) {
+                Color.Transparent
+            } else {
+                MaterialTheme.colorScheme.background.copy(alpha = 0.94f)
+            }
+
+            if (isWide) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(contentBg),
+                ) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        header = {
+                            VertilRealmsMark(
+                                modifier = Modifier
+                                    .padding(vertical = 12.dp)
+                                    .size(30.dp),
+                            )
+                        },
+                    ) {
+                        StudioTab.entries.forEach { tab ->
+                            val selected = state.activeTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { vm.selectTab(tab) },
+                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}"),
+                                icon = { TabIcon(tab = tab, selected = selected) },
+                                label = { Text(tab.etiqueta, style = MaterialTheme.typography.labelMedium) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .statusBarsPadding()
+                            .navigationBarsPadding(),
+                    ) {
+                        StudioTabContent(state = state, vm = vm)
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(contentBg),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .statusBarsPadding(),
+                    ) {
+                        StudioTabContent(state = state, vm = vm)
+                    }
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        windowInsets = WindowInsets.navigationBars,
+                    ) {
+                        StudioTab.entries.forEach { tab ->
+                            val selected = state.activeTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { vm.selectTab(tab) },
+                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}"),
+                                icon = { TabIcon(tab = tab, selected = selected) },
+                                label = { Text(tab.etiqueta, style = MaterialTheme.typography.labelMedium) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioTabContent(state: StudioUiState, vm: StudioViewModel) {
+    when (state.activeTab) {
+        StudioTab.INICIO -> HomeTab(state = state, vm = vm)
+        StudioTab.ESTUDIO -> WorkspaceTab(state = state, vm = vm)
+        StudioTab.HERRAMIENTAS -> ToolsLabTab(state = state, vm = vm)
+        StudioTab.AJUSTES -> SettingsTab(state = state, vm = vm)
+    }
+}
+
+@Composable
+private fun TabIcon(tab: StudioTab, selected: Boolean) {
+    val icon = when (tab) {
+        StudioTab.INICIO -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
+        StudioTab.ESTUDIO -> if (selected) Icons.Filled.Explore else Icons.Outlined.Explore
+        StudioTab.HERRAMIENTAS -> if (selected) Icons.Filled.Build else Icons.Outlined.Build
+        StudioTab.AJUSTES -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
+    }
+    Icon(imageVector = icon, contentDescription = tab.etiqueta)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

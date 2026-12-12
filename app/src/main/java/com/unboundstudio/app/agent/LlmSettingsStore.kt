@@ -1,0 +1,54 @@
+package com.unboundstudio.app.agent
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.llmSettingsDataStore by preferencesDataStore(name = "vertil_byok_llm_settings")
+
+interface LlmSettingsRepository {
+    val configFlow: Flow<LlmConfig>
+    suspend fun save(config: LlmConfig)
+}
+
+class LlmSettingsStore(private val context: Context) : LlmSettingsRepository {
+
+    private object Keys {
+        val PROVIDER = stringPreferencesKey("provider")
+        val API_KEY = stringPreferencesKey("api_key")
+        val MODEL = stringPreferencesKey("model")
+        val BASE_URL = stringPreferencesKey("base_url")
+        val MAX_STEPS = intPreferencesKey("max_steps")
+        val RESPONSE_LANGUAGE = stringPreferencesKey("response_language")
+        val TOOL_SCOPE = stringPreferencesKey("tool_scope")
+    }
+
+    override val configFlow: Flow<LlmConfig> = context.llmSettingsDataStore.data.map { prefs ->
+        val provider = LlmProviderType.fromId(prefs[Keys.PROVIDER])
+        LlmConfig(
+            provider = provider,
+            apiKey = prefs[Keys.API_KEY].orEmpty(),
+            model = prefs[Keys.MODEL]?.takeIf { it.isNotBlank() } ?: provider.defaultModel,
+            baseUrl = prefs[Keys.BASE_URL]?.takeIf { it.isNotBlank() } ?: provider.defaultEndpoint,
+            maxSteps = (prefs[Keys.MAX_STEPS] ?: 200).coerceIn(50, 500),
+            responseLanguage = prefs[Keys.RESPONSE_LANGUAGE] ?: "es",
+            toolScope = AgentToolScope.fromId(prefs[Keys.TOOL_SCOPE]),
+        )
+    }
+
+    override suspend fun save(config: LlmConfig) {
+        context.llmSettingsDataStore.edit { prefs ->
+            prefs[Keys.PROVIDER] = config.provider.id
+            prefs[Keys.API_KEY] = config.apiKey
+            prefs[Keys.MODEL] = config.model
+            prefs[Keys.BASE_URL] = config.baseUrl
+            prefs[Keys.MAX_STEPS] = config.normalizedMaxSteps()
+            prefs[Keys.RESPONSE_LANGUAGE] = config.responseLanguage
+            prefs[Keys.TOOL_SCOPE] = config.toolScope.id
+        }
+    }
+}
