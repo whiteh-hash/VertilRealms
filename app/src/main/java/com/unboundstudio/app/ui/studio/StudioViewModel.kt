@@ -36,6 +36,7 @@ class StudioViewModel(
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
     private val chatIdCounter = AtomicLong(0L)
     private var agentJob: Job? = null
+    private var lastLiveRefreshMs = 0L
 
     init {
         observarConfigLlm()
@@ -62,7 +63,7 @@ class StudioViewModel(
                 _uiState.update {
                     it.copy(
                         motorConectado = true,
-                        estadoMotor = "Motor vivo · ${ev?.optString("motor", "4.8")} · ${"%.1f".format(resp.latenciaMs)} ms",
+                        estadoMotor = "Godot ${ev?.optString("motor", "4.8")} · ${"%.1f".format(resp.latenciaMs)} ms",
                         versionMotor = ev?.optString("motor", "4.8-stable") ?: "4.8-stable",
                         versionPuente = ev?.optString("version_puente", "1.0.1") ?: "1.0.1",
                         latenciaMs = resp.latenciaMs,
@@ -120,6 +121,71 @@ class StudioViewModel(
                 workspaceSubTab = subTab,
                 panelState = StudioPanelState.EXPANDIDO,
             )
+        }
+        if (subTab == WorkspaceSubTab.ESCENA && _uiState.value.motorConectado) {
+            refrescarArbolEscena()
+        }
+    }
+
+    fun toggleAdvancedDirectTools() {
+        _uiState.update { it.copy(showAdvancedDirectTools = !it.showAdvancedDirectTools) }
+    }
+
+    fun enfocarCamaraEstudio(ruta: String? = null) {
+        if (!_uiState.value.motorConectado) return
+        viewModelScope.launch {
+            val args = JSONObject().put("accion", "focus")
+            if (!ruta.isNullOrBlank()) args.put("ruta", ruta)
+            withContext(Dispatchers.IO) { cliente.llamar("studio_camera_control", args) }
+        }
+    }
+
+    fun ciclarVistaCamara() {
+        if (!_uiState.value.motorConectado) return
+        val orden = listOf("perspective", "top", "front", "side")
+        val actual = _uiState.value.cameraPreset
+        val siguiente = orden[(orden.indexOf(actual) + 1) % orden.size]
+        cambiarVistaCamara(siguiente)
+    }
+
+    fun cambiarVistaCamara(preset: String) {
+        if (!_uiState.value.motorConectado) return
+        _uiState.update { it.copy(cameraPreset = preset) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                cliente.llamar(
+                    "studio_camera_control",
+                    JSONObject().put("accion", "preset").put("vista", preset),
+                )
+            }
+        }
+    }
+
+    fun alternarGrillaEstudio() {
+        if (!_uiState.value.motorConectado) return
+        val next = !_uiState.value.studioGridVisible
+        _uiState.update { it.copy(studioGridVisible = next) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                cliente.llamar(
+                    "studio_camera_control",
+                    JSONObject().put("accion", "toggle_grid").put("visible", next),
+                )
+            }
+        }
+    }
+
+    fun alternarModoCamara() {
+        if (!_uiState.value.motorConectado) return
+        val next = if (_uiState.value.cameraMode == "studio") "game" else "studio"
+        _uiState.update { it.copy(cameraMode = next) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                cliente.llamar(
+                    "studio_camera_control",
+                    JSONObject().put("accion", "camera_mode").put("modo", next),
+                )
+            }
         }
     }
 
@@ -228,14 +294,19 @@ class StudioViewModel(
         }
 
         agentJob?.cancel()
+        lastLiveRefreshMs = 0L
         _uiState.update {
             it.copy(
                 promptInput = "",
                 ocupado = true,
                 agentRunning = true,
                 agentCurrentStep = 0,
+                agentMaxSteps = cfg.normalizedMaxSteps(),
+                agentActiveTool = null,
+                agentActionLabel = "Planificando escena 3D…",
+                agentStepHistory = emptyList(),
                 agentStatusText = "Iniciando ${cfg.provider.displayName} (${cfg.model})…",
-                lastPromptStatus = "Agente IA ejecutando…",
+                lastPromptStatus = "Agente IA construyendo en vivo…",
             )
         }
         appendAgentMessage(title = "Prompt", body = raw, isUser = true)
@@ -247,6 +318,8 @@ class StudioViewModel(
                     is AgentEvent.Started -> {
                         _uiState.update {
                             it.copy(
+                                agentMaxSteps = event.maxSteps,
+                                agentActionLabel = "Analizando escena (${event.toolCount} herramientas)…",
                                 agentStatusText = "${event.provider.displayName} · ${event.toolCount} herramientas listas",
                             )
                         }
@@ -255,20 +328,25 @@ class StudioViewModel(
                         _uiState.update {
                             it.copy(
                                 agentCurrentStep = event.step,
-                                agentStatusText = "Paso ${event.step}/${event.maxSteps} · Pensando…",
+                                agentMaxSteps = event.maxSteps,
+                                agentActionLabel = "Planificando paso ${event.step}…",
+                                agentStatusText = "Paso ${event.step}/${event.maxSteps} · Planificando…",
                             )
                         }
                     }
                     is AgentEvent.AssistantThought -> {
                         appendAgentMessage(
-                            title = "Paso ${event.step} · Agente",
+                            title = "Paso ${event.step} · Director IA",
                             body = event.text,
                         )
                     }
                     is AgentEvent.ToolExecuting -> {
+                        val actionLabel = describirAccionHerramienta(event.toolName)
                         _uiState.update {
                             it.copy(
-                                agentStatusText = "Paso ${event.step} · ${event.toolName}…",
+                                agentActiveTool = event.toolName,
+                                agentActionLabel = actionLabel,
+                                agentStatusText = "Paso ${event.step} · $actionLabel",
                             )
                         }
                     }
@@ -279,13 +357,32 @@ class StudioViewModel(
                             resumen = event.summary,
                             latenciaMs = event.latencyMs,
                         )
+                        val stepBadge = if (event.ok) {
+                            "✓ ${describirAccionHerramienta(event.toolName)}"
+                        } else {
+                            "✕ ${event.toolName}: ${event.summary.take(48)}"
+                        }
+                        _uiState.update {
+                            it.copy(
+                                agentStepHistory = (listOf(stepBadge) + it.agentStepHistory).take(10),
+                            )
+                        }
+                        if (event.ok && esMutacionVisual(event.toolName)) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastLiveRefreshMs > 350L) {
+                                lastLiveRefreshMs = now
+                                refrescarArbolEscena()
+                            }
+                        }
                     }
                     is AgentEvent.Completed -> {
                         _uiState.update {
                             it.copy(
                                 ocupado = false,
                                 agentRunning = false,
-                                agentStatusText = "Completado en ${event.stepsUsed} pasos (${event.toolCallsExecuted} tools)",
+                                agentActiveTool = null,
+                                agentActionLabel = null,
+                                agentStatusText = "Completado en ${event.stepsUsed} pasos (${event.toolCallsExecuted} ops)",
                                 lastPromptStatus = event.finalMessage.take(120),
                             )
                         }
@@ -300,6 +397,8 @@ class StudioViewModel(
                             it.copy(
                                 ocupado = false,
                                 agentRunning = false,
+                                agentActiveTool = null,
+                                agentActionLabel = null,
                                 agentStatusText = "Error: ${event.error}",
                                 lastPromptStatus = event.error,
                             )
@@ -315,6 +414,8 @@ class StudioViewModel(
                             it.copy(
                                 ocupado = false,
                                 agentRunning = false,
+                                agentActiveTool = null,
+                                agentActionLabel = null,
                                 agentStatusText = "Detenido en paso ${event.stepsUsed}",
                                 lastPromptStatus = "Agente detenido por el usuario",
                             )
@@ -397,7 +498,7 @@ class StudioViewModel(
             }
         }
 
-        // Creación directa de nodo real en /root/VertilSandbox reflejando la petición en el motor vivo
+        // Creación directa de nodo real visible en /root/VertilSandbox (malla BoxMesh + PBR + posición)
         viewModelScope.launch {
             _uiState.update { it.copy(ocupado = true, promptInput = "") }
             val resultados = withContext(Dispatchers.IO) {
@@ -407,6 +508,7 @@ class StudioViewModel(
                 )
                 val safeTag = raw.replace(Regex("[^A-Za-z0-9_]"), "_").take(18).ifEmpty { "Elemento" }
                 val nodeName = "Prop_${safeTag}_${System.currentTimeMillis() % 1000}"
+                val nodePath = "/root/VertilSandbox/$nodeName"
                 val rProp = cliente.llamar(
                     "node_create",
                     JSONObject()
@@ -414,22 +516,42 @@ class StudioViewModel(
                         .put("clase", "MeshInstance3D")
                         .put("nombre", nodeName),
                 )
-                val offset = ((_uiState.value.sceneNodes.size % 5) - 2) * 2.2
+                val rMesh = cliente.llamar(
+                    "node_set_property",
+                    JSONObject()
+                        .put("ruta", nodePath)
+                        .put("propiedad", "mesh")
+                        .put(
+                            "valor",
+                            JSONObject()
+                                .put("\$type", "BoxMesh")
+                                .put("size", vec3(1.6, 1.8, 1.6)),
+                        ),
+                )
+                val offset = ((_uiState.value.sceneNodes.size % 5) - 2) * 2.4
                 val rPos = cliente.llamar(
                     "node_set_property",
                     JSONObject()
-                        .put("ruta", "/root/VertilSandbox/$nodeName")
+                        .put("ruta", nodePath)
                         .put("propiedad", "position")
-                        .put("valor", vec3(offset, 0.8, 0.0)),
+                        .put("valor", vec3(offset, 0.9, 0.0)),
                 )
-                listOf(rRoot, rProp, rPos)
+                val rMat = cliente.llamar(
+                    "material_assign_mesh",
+                    JSONObject()
+                        .put("nodo", nodePath)
+                        .put("albedo_color", colorJson(0.95, 0.50, 0.08, 1.0))
+                        .put("metallic", 0.25)
+                        .put("roughness", 0.38),
+                )
+                listOf(rRoot, rProp, rMesh, rPos, rMat)
             }
             val ultimoOk = resultados.drop(1).all { it.ok }
             val totalMs = resultados.sumOf { it.latenciaMs }
             _uiState.update {
                 it.copy(
                     ocupado = false,
-                    lastPromptStatus = if (ultimoOk) "Aplicado en Godot: \"$raw\"" else "Error aplicando cambio en Godot",
+                    lastPromptStatus = if (ultimoOk) "Construido en viewport: \"$raw\"" else "Error aplicando cambio en Godot",
                 )
             }
             registrarLog(
@@ -897,19 +1019,72 @@ class StudioViewModel(
         }
     }
 
-    private fun aplanarArbol(nodo: JSONObject, prof: Int, out: MutableList<SceneNodeItem>) {
+    private fun aplanarArbol(
+        nodo: JSONObject,
+        prof: Int,
+        out: MutableList<SceneNodeItem>,
+        parentPath: String = "",
+    ) {
         val nombre = nodo.optString("nombre", "?")
         val clase = nodo.optString("clase", "Node")
-        val ruta = nodo.optString("ruta", "/root")
+        val rawRuta = nodo.optString("ruta", "").trim()
+        val ruta = if (rawRuta.isNotEmpty()) {
+            rawRuta
+        } else if (parentPath.isEmpty()) {
+            "/$nombre"
+        } else {
+            "$parentPath/$nombre"
+        }
         out.add(SceneNodeItem(nombre = nombre, clase = clase, ruta = ruta, profundidad = prof))
         val hijos: JSONArray? = nodo.optJSONArray("hijos")
         if (hijos != null) {
             for (i in 0 until hijos.length()) {
                 val hijo = hijos.optJSONObject(i)
-                if (hijo != null) aplanarArbol(hijo, prof + 1, out)
+                if (hijo != null) aplanarArbol(hijo, prof + 1, out, ruta)
             }
         }
     }
+
+    private fun describirAccionHerramienta(toolName: String): String = when (toolName) {
+        "scene_tree_walk" -> "Inspeccionando escena"
+        "node_create" -> "Creando nodo 3D"
+        "node_set_property" -> "Ajustando geometría/transform"
+        "node_delete" -> "Limpiando nodo"
+        "material_create_pbr" -> "Creando material PBR"
+        "material_assign_mesh" -> "Aplicando material"
+        "shader_create", "shader_set_param" -> "Compilando shader"
+        "environment_setup" -> "Configurando cielo y atmósfera"
+        "light_setup_shadows" -> "Iluminando con sombras"
+        "particles_emit_setup" -> "Añadiendo partículas"
+        "animation_add_clip", "animation_play_control" -> "Animando escena"
+        "multimesh_populate" -> "Poblando instancias 3D"
+        "chunk_stream_configure", "biome_define", "procedural_seed_set" -> "Generando terreno"
+        "script_write", "script_compile", "script_attach" -> "Escribiendo lógica GDScript"
+        "camera_rig_attach", "studio_camera_control" -> "Encuadrando cámara"
+        "touch_controls_attach", "ui_template_build" -> "Construyendo HUD/controles"
+        "game_run" -> "Ejecutando escena en vivo"
+        "game_errors", "test_run_design_checks" -> "Verificando sin errores"
+        "resource_save" -> "Guardando escena"
+        else -> toolName
+    }
+
+    private fun esMutacionVisual(toolName: String): Boolean = toolName in setOf(
+        "node_create",
+        "node_delete",
+        "node_reparent",
+        "node_set_property",
+        "material_assign_mesh",
+        "environment_setup",
+        "light_setup_shadows",
+        "particles_emit_setup",
+        "animation_add_clip",
+        "animation_play_control",
+        "multimesh_populate",
+        "chunk_stream_configure",
+        "camera_rig_attach",
+        "game_run",
+        "game_stop",
+    )
 
     private fun vec3(x: Double, y: Double, z: Double): JSONObject =
         JSONObject().put("\$type", "Vector3").put("x", x).put("y", y).put("z", z)

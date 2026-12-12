@@ -58,21 +58,42 @@ fun SettingsTab(state: StudioUiState, vm: StudioViewModel) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .widthIn(max = 640.dp),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
-                Text(
-                    text = "Ajustes y Orquestador IA",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = "Configura tu API Key BYOK (Fase 4) y los servicios del motor Godot 4.8",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Director IA y Motor",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = "Proveedor BYOK y ajustes de Godot 4.8",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Surface(
+                        onClick = { vm.selectTab(StudioTab.ESTUDIO) },
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Text(
+                            text = "Volver al 3D",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
+                }
             }
 
             item {
@@ -86,17 +107,17 @@ fun SettingsTab(state: StudioUiState, vm: StudioViewModel) {
 
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Rendimiento y Calidad", style = MaterialTheme.typography.titleMedium)
+                        Text("Rendimiento del Viewport", style = MaterialTheme.typography.titleMedium)
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             listOf("low" to "Baja", "medium" to "Media", "high" to "Alta").forEach { (id, label) ->
@@ -108,13 +129,13 @@ fun SettingsTab(state: StudioUiState, vm: StudioViewModel) {
                                         .weight(1f)
                                         .minimumInteractiveComponentSize()
                                         .testTag("quality_chip_$id"),
-                                    label = { Text(label) },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                                 )
                             }
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             listOf(30, 60).forEach { fps ->
@@ -126,7 +147,7 @@ fun SettingsTab(state: StudioUiState, vm: StudioViewModel) {
                                         .weight(1f)
                                         .minimumInteractiveComponentSize()
                                         .testTag("fps_chip_$fps"),
-                                    label = { Text("$fps FPS") },
+                                    label = { Text("$fps FPS", style = MaterialTheme.typography.labelMedium) },
                                 )
                             }
                         }
@@ -139,7 +160,7 @@ fun SettingsTab(state: StudioUiState, vm: StudioViewModel) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Escala adaptativa por FPS", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    "Degrada calidad automáticamente si cae bajo objetivo",
+                                    "Ajusta calidad si cae bajo el objetivo",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -157,14 +178,14 @@ fun SettingsTab(state: StudioUiState, vm: StudioViewModel) {
 
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Buses de Audio (AudioServer)", style = MaterialTheme.typography.titleMedium)
+                        Text("Buses de Audio", style = MaterialTheme.typography.titleMedium)
 
                         AudioBusRow(
                             label = "Música",
@@ -209,23 +230,18 @@ fun SettingsTab(state: StudioUiState, vm: StudioViewModel) {
 
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text("Runtime y Puente", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = "Motor: ${state.versionMotor} · Puente: ${state.versionPuente}",
                             fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "Capas activas: Capa 0 (24+ping) + Capa 1 (16) + Fase 2 (14) + Fase 3 (8) + Orquestador BYOK (Fase 4)",
-                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

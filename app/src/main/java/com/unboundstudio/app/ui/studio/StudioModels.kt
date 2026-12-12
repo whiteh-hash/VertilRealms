@@ -4,10 +4,10 @@ import com.unboundstudio.app.agent.ConnectionTestResult
 import com.unboundstudio.app.agent.LlmConfig
 
 enum class StudioTab(val etiqueta: String) {
-    INICIO("Inicio"),
     ESTUDIO("Estudio"),
-    HERRAMIENTAS("Puente"),
-    AJUSTES("Ajustes"),
+    INICIO("Escenas"),
+    HERRAMIENTAS("Avanzado"),
+    AJUSTES("IA y Motor"),
 }
 
 enum class StudioPanelState(val etiqueta: String) {
@@ -62,7 +62,7 @@ data class StudioUiState(
     val versionPuente: String = "?",
     val latenciaMs: Double? = null,
     val ocupado: Boolean = false,
-    val activeTab: StudioTab = StudioTab.INICIO,
+    val activeTab: StudioTab = StudioTab.ESTUDIO,
     val panelState: StudioPanelState = StudioPanelState.COMPACTO,
     val workspaceSubTab: WorkspaceSubTab = WorkspaceSubTab.PROMPT,
     val immersiveMode: Boolean = false,
@@ -74,6 +74,10 @@ data class StudioUiState(
     val logs: List<ToolLogEntry> = emptyList(),
     val customToolName: String = "ping",
     val customArgsJson: String = "{}",
+    val showAdvancedDirectTools: Boolean = false,
+    val studioGridVisible: Boolean = true,
+    val cameraPreset: String = "perspective",
+    val cameraMode: String = "studio",
     val qualityProfile: String = "medium",
     val adaptiveFps: Boolean = false,
     val targetFps: Int = 30,
@@ -85,6 +89,10 @@ data class StudioUiState(
     val llmConfig: LlmConfig = LlmConfig(),
     val agentRunning: Boolean = false,
     val agentCurrentStep: Int = 0,
+    val agentMaxSteps: Int = 100,
+    val agentActiveTool: String? = null,
+    val agentActionLabel: String? = null,
+    val agentStepHistory: List<String> = emptyList(),
     val agentStatusText: String? = null,
     val agentMessages: List<AgentChatEntry> = emptyList(),
     val testingLlmConnection: Boolean = false,

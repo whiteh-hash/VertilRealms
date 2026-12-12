@@ -102,23 +102,22 @@ fun VertilRealmsApp(
     }
 
     VertilRealmsTheme {
-        BackHandler(enabled = state.immersiveMode || state.activeTab != StudioTab.INICIO) {
+        BackHandler(enabled = state.immersiveMode || state.activeTab != StudioTab.ESTUDIO) {
             if (state.immersiveMode) {
                 vm.setImmersiveMode(false)
             } else {
-                vm.selectTab(StudioTab.INICIO)
+                vm.selectTab(StudioTab.ESTUDIO)
             }
         }
 
         if (state.immersiveMode) {
-            // Modo Inmersivo: oculta navegación y herramientas de edición para probar Godot sin distracciones.
-            // La superficie completa no consume eventos táctiles; solo el botón discreto de salida recibe clics.
+            // Modo Inmersivo: oculta navegación y herramientas para observar o jugar en Godot a pantalla completa.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(12.dp)
+                    .padding(10.dp)
                     .testTag("immersive_mode_overlay"),
             ) {
                 Surface(
@@ -132,15 +131,15 @@ fun VertilRealmsApp(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.CloseFullscreen,
                             contentDescription = "Salir del modo inmersivo",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = "Salir inmersivo",
@@ -155,28 +154,17 @@ fun VertilRealmsApp(
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWide = maxWidth >= 600.dp || maxWidth > maxHeight
-            val isViewportTransparent = state.activeTab == StudioTab.ESTUDIO
-
-            val contentBg = if (isViewportTransparent) {
-                Color.Transparent
-            } else {
-                MaterialTheme.colorScheme.background.copy(alpha = 0.94f)
-            }
 
             if (isWide) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(contentBg),
-                ) {
+                Row(modifier = Modifier.fillMaxSize()) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                         contentColor = MaterialTheme.colorScheme.onSurface,
                         header = {
                             VertilRealmsMark(
                                 modifier = Modifier
-                                    .padding(vertical = 12.dp)
-                                    .size(30.dp),
+                                    .padding(vertical = 8.dp)
+                                    .size(26.dp),
                             )
                         },
                     ) {
@@ -205,44 +193,102 @@ fun VertilRealmsApp(
                             .statusBarsPadding()
                             .navigationBarsPadding(),
                     ) {
-                        StudioTabContent(state = state, vm = vm)
+                        PersistentStudioViewportLayer(state = state, vm = vm)
                     }
                 }
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(contentBg),
-                ) {
+                Column(modifier = Modifier.fillMaxSize()) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .statusBarsPadding(),
                     ) {
-                        StudioTabContent(state = state, vm = vm)
+                        PersistentStudioViewportLayer(state = state, vm = vm)
                     }
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        windowInsets = WindowInsets.navigationBars,
+                    CompactStudioBottomBar(
+                        activeTab = state.activeTab,
+                        onSelectTab = { vm.selectTab(it) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersistentStudioViewportLayer(state: StudioUiState, vm: StudioViewModel) {
+    // WorkspaceTab permanece siempre montado sobre GodotFragment para nunca cerrar ni perder el viewport 3D.
+    Box(modifier = Modifier.fillMaxSize()) {
+        WorkspaceTab(state = state, vm = vm)
+
+        if (state.activeTab != StudioTab.ESTUDIO) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("secondary_tab_overlay"),
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
+            ) {
+                when (state.activeTab) {
+                    StudioTab.INICIO -> HomeTab(state = state, vm = vm)
+                    StudioTab.HERRAMIENTAS -> ToolsLabTab(state = state, vm = vm)
+                    StudioTab.AJUSTES -> SettingsTab(state = state, vm = vm)
+                    StudioTab.ESTUDIO -> Unit
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactStudioBottomBar(
+    activeTab: StudioTab,
+    onSelectTab: (StudioTab) -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StudioTab.entries.forEach { tab ->
+                val selected = activeTab == tab
+                val tint = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    onClick = { onSelectTab(tab) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("nav_${tab.name.lowercase()}"),
+                    shape = MaterialTheme.shapes.small,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    } else {
+                        Color.Transparent
+                    },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        StudioTab.entries.forEach { tab ->
-                            val selected = state.activeTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { vm.selectTab(tab) },
-                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}"),
-                                icon = { TabIcon(tab = tab, selected = selected) },
-                                label = { Text(tab.etiqueta, style = MaterialTheme.typography.labelMedium) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
-                            )
-                        }
+                        TabIcon(tab = tab, selected = selected, tint = tint)
+                        Text(
+                            text = tab.etiqueta,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tint,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -251,24 +297,19 @@ fun VertilRealmsApp(
 }
 
 @Composable
-private fun StudioTabContent(state: StudioUiState, vm: StudioViewModel) {
-    when (state.activeTab) {
-        StudioTab.INICIO -> HomeTab(state = state, vm = vm)
-        StudioTab.ESTUDIO -> WorkspaceTab(state = state, vm = vm)
-        StudioTab.HERRAMIENTAS -> ToolsLabTab(state = state, vm = vm)
-        StudioTab.AJUSTES -> SettingsTab(state = state, vm = vm)
-    }
-}
-
-@Composable
-private fun TabIcon(tab: StudioTab, selected: Boolean) {
+private fun TabIcon(tab: StudioTab, selected: Boolean, tint: Color = Color.Unspecified) {
     val icon = when (tab) {
-        StudioTab.INICIO -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
         StudioTab.ESTUDIO -> if (selected) Icons.Filled.Explore else Icons.Outlined.Explore
+        StudioTab.INICIO -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
         StudioTab.HERRAMIENTAS -> if (selected) Icons.Filled.Build else Icons.Outlined.Build
         StudioTab.AJUSTES -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
     }
-    Icon(imageVector = icon, contentDescription = tab.etiqueta)
+    Icon(
+        imageVector = icon,
+        contentDescription = tab.etiqueta,
+        tint = tint,
+        modifier = Modifier.size(18.dp),
+    )
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

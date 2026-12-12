@@ -1,7 +1,7 @@
 package com.unboundstudio.app.ui.studio
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,19 +9,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
@@ -29,6 +33,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -47,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.unboundstudio.app.ui.theme.JetBrainsMonoFontFamily
@@ -56,13 +62,13 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Surface(
             shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.background,
+            color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .fillMaxWidth()
@@ -71,15 +77,15 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
                     text = if (state.llmConfig.isConfigured) {
-                        "Agente BYOK: ${state.llmConfig.provider.displayName} · ${state.llmConfig.model}"
+                        "Director IA: ${state.llmConfig.provider.displayName} · ${state.llmConfig.model}"
                     } else {
-                        "Modo directo (sin API Key BYOK)"
+                        "Sin clave BYOK · Configura tu proveedor IA"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.llmConfig.isConfigured) {
@@ -87,15 +93,21 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
                     onClick = { vm.selectTab(StudioTab.AJUSTES) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 36.dp)
                         .testTag("workspace_open_byok_settings"),
                 ) {
-                    Text(if (state.llmConfig.isConfigured) "Ajustar" else "Configurar")
+                    Text(
+                        if (state.llmConfig.isConfigured) "Ajustar" else "Configurar",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
             }
         }
@@ -103,8 +115,13 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
         OutlinedTextField(
             value = state.promptInput,
             onValueChange = { vm.updatePromptInput(it) },
-            label = { Text("Instrucción al estudio o comando <herramienta> {json}") },
-            placeholder = { Text("Ej. Crea un juego de plataformas con monedas o node_create {...}") },
+            placeholder = {
+                Text(
+                    "Ej. Construye una isla con árboles, iluminación cálida y un personaje jugable",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            textStyle = MaterialTheme.typography.bodyMedium,
             maxLines = 3,
             modifier = Modifier
                 .fillMaxWidth()
@@ -118,6 +135,7 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError,
                 ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
@@ -126,14 +144,20 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
                 Icon(
                     imageVector = Icons.Filled.Stop,
                     contentDescription = null,
-                    modifier = Modifier.padding(end = 6.dp).size(18.dp),
+                    modifier = Modifier.padding(end = 6.dp).size(16.dp),
                 )
-                Text(state.agentStatusText ?: "Detener agente IA")
+                Text(
+                    text = state.agentStatusText ?: "Detener construcción",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         } else {
             Button(
                 onClick = { vm.enviarPromptEstudio() },
                 enabled = state.motorConectado && !state.ocupado && state.promptInput.isNotBlank(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
@@ -142,19 +166,47 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = null,
-                    modifier = Modifier.padding(end = 6.dp).size(18.dp),
+                    modifier = Modifier.padding(end = 6.dp).size(16.dp),
                 )
                 Text(
-                    if (state.llmConfig.isConfigured) {
-                        "Construir con Agente IA"
+                    text = if (state.llmConfig.isConfigured) {
+                        "Construir con Director IA"
                     } else {
-                        "Aplicar en Godot real"
+                        "Construir en viewport"
                     },
+                    style = MaterialTheme.typography.labelMedium,
                 )
             }
         }
 
-        if (!state.lastPromptStatus.isNullOrBlank()) {
+        if (state.agentStepHistory.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                state.agentStepHistory.take(5).forEach { badge ->
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (badge.startsWith("✓")) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!state.lastPromptStatus.isNullOrBlank() && state.agentMessages.isEmpty()) {
             Text(
                 text = state.lastPromptStatus,
                 style = MaterialTheme.typography.bodySmall,
@@ -168,12 +220,12 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("workspace_agent_feed"),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 state.agentMessages.take(8).forEach { msg ->
                     Surface(
                         shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.background,
+                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
                         border = BorderStroke(
                             1.dp,
                             when {
@@ -186,8 +238,8 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
                                 text = msg.title,
@@ -209,94 +261,116 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
             }
         }
 
-        Text(
-            text = "Acciones rápidas en vivo",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             FilterChip(
                 selected = false,
                 onClick = { vm.construirMundoStreamingFase3() },
                 enabled = state.motorConectado && !state.ocupado,
                 modifier = Modifier.testTag("prompt_chip_world_f3"),
-                label = { Text("Mundo 3D") },
+                label = { Text("Mundo 3D", style = MaterialTheme.typography.labelMedium) },
             )
             FilterChip(
                 selected = false,
                 onClick = { vm.construirShowcasePresentacionFase2() },
                 enabled = state.motorConectado && !state.ocupado,
                 modifier = Modifier.testTag("prompt_chip_fx_f2"),
-                label = { Text("FX 3D") },
+                label = { Text("FX 3D", style = MaterialTheme.typography.labelMedium) },
             )
             FilterChip(
                 selected = false,
                 onClick = { vm.ejecutarEscenaGuardada("res://generado/fase3_world_showcase.tscn") },
                 enabled = state.motorConectado && !state.ocupado,
                 modifier = Modifier.testTag("prompt_chip_run_showcase"),
-                label = { Text("Showcase") },
+                label = { Text("Showcase", style = MaterialTheme.typography.labelMedium) },
             )
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // Diagnóstico técnico plegado por defecto para mantener la experiencia centrada en la creación autónoma
+        Surface(
+            onClick = { vm.toggleAdvancedDirectTools() },
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.background.copy(alpha = 0.55f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("workspace_toggle_advanced_tools"),
         ) {
-            Icon(
-                imageVector = Icons.Filled.Terminal,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = "Llamada directa al puente (62 herramientas)",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Terminal,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "Diagnóstico técnico del puente",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    imageVector = if (state.showAdvancedDirectTools) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = "Mostrar u ocultar diagnóstico técnico",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
 
-        OutlinedTextField(
-            value = state.customToolName,
-            onValueChange = { vm.updateCustomTool(it, state.customArgsJson) },
-            label = { Text("Herramienta") },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("workspace_tool_name_input"),
-        )
+        AnimatedVisibility(visible = state.showAdvancedDirectTools) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = state.customToolName,
+                    onValueChange = { vm.updateCustomTool(it, state.customArgsJson) },
+                    label = { Text("Herramienta") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("workspace_tool_name_input"),
+                )
 
-        OutlinedTextField(
-            value = state.customArgsJson,
-            onValueChange = { vm.updateCustomTool(state.customToolName, it) },
-            label = { Text("Argumentos JSON") },
-            maxLines = 3,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("workspace_tool_args_input"),
-        )
+                OutlinedTextField(
+                    value = state.customArgsJson,
+                    onValueChange = { vm.updateCustomTool(state.customToolName, it) },
+                    label = { Text("Argumentos JSON") },
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("workspace_tool_args_input"),
+                )
 
-        OutlinedButton(
-            onClick = { vm.ejecutarHerramientaPersonalizada() },
-            enabled = state.motorConectado && !state.ocupado,
-            modifier = Modifier
-                .fillMaxWidth()
-                .minimumInteractiveComponentSize()
-                .testTag("workspace_execute_tool_button"),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.PlayArrow,
-                contentDescription = null,
-                modifier = Modifier.padding(end = 6.dp),
-            )
-            Text("Ejecutar herramienta en Godot")
+                OutlinedButton(
+                    onClick = { vm.ejecutarHerramientaPersonalizada() },
+                    enabled = state.motorConectado && !state.ocupado,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("workspace_execute_tool_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.padding(end = 6.dp).size(16.dp),
+                    )
+                    Text("Ejecutar llamada directa", style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
     }
 }
@@ -307,13 +381,13 @@ fun WorkspaceToolsLogPane(state: StudioUiState) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp)
+                .padding(12.dp)
                 .testTag("workspace_logs_empty"),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Aún no hay llamadas registradas en el puente.",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Aún no hay operaciones registradas en el motor.",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -324,13 +398,13 @@ fun WorkspaceToolsLogPane(state: StudioUiState) {
         modifier = Modifier
             .fillMaxSize()
             .testTag("workspace_logs_list"),
-        contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         items(state.logs) { log ->
             Surface(
                 shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.background,
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
                 border = BorderStroke(
                     1.dp,
                     if (log.ok) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.error,
@@ -339,8 +413,8 @@ fun WorkspaceToolsLogPane(state: StudioUiState) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -352,18 +426,20 @@ fun WorkspaceToolsLogPane(state: StudioUiState) {
                             color = if (log.ok) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
                         )
                         Text(
-                            text = "${"%.2f".format(log.latenciaMs)} ms",
+                            text = "${"%.1f".format(log.latenciaMs)} ms",
                             fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Text(
                         text = log.resumen,
                         fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.sp,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -373,61 +449,108 @@ fun WorkspaceToolsLogPane(state: StudioUiState) {
 
 @Composable
 fun WorkspaceSceneTreePane(state: StudioUiState, vm: StudioViewModel) {
-    if (state.sceneNodes.isEmpty()) {
-        Box(
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp)
-                .testTag("workspace_scene_empty"),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "Toca Refrescar para leer el árbol vivo de Godot",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Nodos activos (${state.sceneNodes.size})",
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        return
-    }
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("workspace_scene_list"),
-        contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        items(state.sceneNodes, key = { it.ruta }) { node ->
-            val selected = state.selectedNode?.ruta == node.ruta
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
+            TextButton(
+                onClick = { vm.refrescarArbolEscena() },
+                enabled = state.motorConectado,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = (node.profundidad.coerceAtMost(5) * 12).dp)
-                    .minimumInteractiveComponentSize()
-                    .testTag("scene_node_${node.nombre}")
-                    .clickable { vm.seleccionarNodoParaInspector(node.ruta) },
+                    .heightIn(min = 34.dp)
+                    .testTag("workspace_refresh_tree"),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Refrescar árbol de escena",
+                    modifier = Modifier.size(14.dp).padding(end = 3.dp),
+                )
+                Text("Refrescar", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+
+        if (state.sceneNodes.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp)
+                    .testTag("workspace_scene_empty"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Toca Refrescar para leer la escena viva de Godot.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            return
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("workspace_scene_list"),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            itemsIndexed(state.sceneNodes, key = { idx, node -> "${idx}_${node.ruta}" }) { _, node ->
+                val selected = state.selectedNode?.ruta == node.ruta
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = (node.profundidad.coerceAtMost(5) * 10).dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("scene_node_${node.nombre}")
+                        .clickable { vm.seleccionarNodoParaInspector(node.ruta) },
                 ) {
-                    Text(
-                        text = node.nombre,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = node.clase,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = node.nombre,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = node.clase,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        IconButton(
+                            onClick = { vm.enfocarCamaraEstudio(node.ruta) },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CenterFocusStrong,
+                                contentDescription = "Encuadrar ${node.nombre}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -441,13 +564,13 @@ fun WorkspaceInspectorPane(state: StudioUiState, vm: StudioViewModel) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp)
+                .padding(12.dp)
                 .testTag("workspace_inspector_empty"),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Selecciona un nodo en Escena para editar sus propiedades reales en Godot.",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Selecciona un nodo en Escena para inspeccionar o encuadrarlo.",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -463,22 +586,24 @@ fun WorkspaceInspectorPane(state: StudioUiState, vm: StudioViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp)
+            .padding(10.dp)
             .testTag("workspace_inspector_content"),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             text = node.ruta,
             fontFamily = JetBrainsMonoFontFamily,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (node.is3D) {
                 TransformSliderRow("Pos X", x, -25f..25f) { x = it }
@@ -499,25 +624,27 @@ fun WorkspaceInspectorPane(state: StudioUiState, vm: StudioViewModel) {
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = { vm.seleccionarNodoParaInspector(node.ruta) },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier
                     .weight(1f)
                     .minimumInteractiveComponentSize()
                     .testTag("inspector_reload_button"),
             ) {
-                Text("Releer")
+                Text("Releer", style = MaterialTheme.typography.labelMedium)
             }
             Button(
                 onClick = { vm.aplicarTransformacionNodo(x, y, z, rotY, visible) },
                 enabled = !state.ocupado,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier
                     .weight(1f)
                     .minimumInteractiveComponentSize()
                     .testTag("inspector_apply_button"),
             ) {
-                Text("Aplicar")
+                Text("Aplicar", style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -539,10 +666,11 @@ private fun TransformSliderRow(
             Text(
                 "%.2f".format(value),
                 fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.secondary,
             )
         }
         Slider(value = value.coerceIn(range), onValueChange = onChange, valueRange = range)
     }
 }
+

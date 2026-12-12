@@ -276,4 +276,62 @@ class StudioWorkspaceUiTest {
         composeRule.onNodeWithTag("workspace_subtab_prompt").assertIsDisplayed()
         composeRule.onNodeWithTag("workspace_subtab_escena").assertIsDisplayed()
     }
+
+    @Test
+    fun tab_switches_preserve_studio_viewport_and_camera_controls_and_escena_without_ruta_never_crashes() {
+        val gateway = object : BridgeGateway {
+            val calls = mutableListOf<Pair<String, JSONObject>>()
+            override fun llamar(herramienta: String, args: JSONObject, timeoutMs: Long): GodotBridgeClient.Respuesta {
+                calls.add(herramienta to args)
+                val evidencia = when (herramienta) {
+                    "ping" -> JSONObject().put("motor", "4.8-stable").put("version_puente", "1.0.1")
+                    "scene_tree_walk" -> JSONObject()
+                        .put("nombre", "root")
+                        .put("clase", "Window")
+                        // Simula nodos sin campo "ruta" para validar reconstrucción segura de rutas únicas
+                        .put(
+                            "hijos",
+                            JSONArray()
+                                .put(JSONObject().put("nombre", "Principal").put("clase", "Node3D").put("hijos", JSONArray()))
+                                .put(JSONObject().put("nombre", "VertilSandbox").put("clase", "Node3D").put("hijos", JSONArray())),
+                        )
+                    else -> JSONObject().put("ok", true)
+                }
+                return GodotBridgeClient.Respuesta(true, null, evidencia, "h1", 2.0, "{\"ok\":true}")
+            }
+        }
+
+        composeRule.setContent {
+            VertilRealmsApp(cliente = gateway, puenteListo = { true })
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            gateway.calls.any { it.first == "scene_tree_walk" }
+        }
+        composeRule.waitForIdle()
+
+        // El Estudio 3D abre por defecto con controles de cámara orbital
+        composeRule.onNodeWithTag("workspace_root").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_cam_focus").performClick()
+        composeRule.onNodeWithTag("studio_cam_preset").performClick()
+        composeRule.onNodeWithTag("studio_cam_grid").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            gateway.calls.count { it.first == "studio_camera_control" } >= 3
+        }
+
+        // Cambiar a otras pestañas mantiene el viewport montado debajo del overlay
+        composeRule.onNodeWithTag("nav_inicio").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("secondary_tab_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_estudio").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("secondary_tab_overlay").assertDoesNotExist()
+
+        // Abrir Escena aunque falte "ruta" en nodos del motor no debe crashear
+        composeRule.onNodeWithTag("panel_state_expandido").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("workspace_subtab_escena").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("workspace_scene_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("scene_node_VertilSandbox").assertIsDisplayed()
+    }
 }

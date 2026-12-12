@@ -105,12 +105,13 @@ class AgentOrchestratorTest {
 
     @Test
     fun tool_catalog_covers_all_62_tools_plus_ping_and_auto_scope_bounds_selection() {
-        assertEquals(63, BridgeToolCatalog.allTools.size)
+        assertEquals(64, BridgeToolCatalog.allTools.size)
         val autoTools = BridgeToolCatalog.selectTools("Crea un mundo streaming con biomas", AgentToolScope.AUTO)
         assertTrue(autoTools.size in 20..34)
         assertTrue(autoTools.any { it.name == "chunk_stream_configure" })
         assertTrue(autoTools.any { it.name == "scene_tree_walk" })
-        assertEquals(63, BridgeToolCatalog.selectTools("cualquiera", AgentToolScope.ALL_62).size)
+        assertTrue(autoTools.any { it.name == "studio_camera_control" })
+        assertEquals(64, BridgeToolCatalog.selectTools("cualquiera", AgentToolScope.ALL_62).size)
     }
 
     @Test
@@ -328,7 +329,7 @@ class AgentOrchestratorTest {
         }
 
         // Configurar BYOK desde Ajustes y probar conexión tool-calling
-        composeRule.onNodeWithTag("home_configure_byok_button").performClick()
+        composeRule.onNodeWithTag("nav_ajustes").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("byok_api_key_input").performTextInput("gk-live-demo")
         composeRule.onNodeWithTag("byok_test_connection_button").performScrollTo().performClick()

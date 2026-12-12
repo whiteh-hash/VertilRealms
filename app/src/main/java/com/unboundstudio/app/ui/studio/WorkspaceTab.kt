@@ -16,25 +16,30 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.GridOff
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -51,12 +56,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.unboundstudio.app.ui.theme.JetBrainsMonoFontFamily
 import com.unboundstudio.app.ui.theme.VertilRealmsMark
 
 @Composable
@@ -67,30 +75,34 @@ fun WorkspaceTab(state: StudioUiState, vm: StudioViewModel) {
             .testTag("workspace_root"),
     ) {
         val isLandscape = maxWidth > maxHeight || maxWidth >= 600.dp
-        val expandedPortraitHeight = (maxHeight * 0.58f).coerceIn(280.dp, 520.dp)
-        val expandedLandscapeWidth = (maxWidth * 0.46f).coerceIn(300.dp, 430.dp)
+        val expandedPortraitHeight = (maxHeight * 0.48f).coerceIn(250.dp, 430.dp)
+        val expandedLandscapeWidth = (maxWidth * 0.42f).coerceIn(280.dp, 390.dp)
 
-        // Capa 1 (centro libre): solo barra superior flotante; el resto del viewport
-        // permanece 100% transparente y sin consumidores táctiles sobre GodotFragment.
+        // Capa 1 (centro libre): barra HUD mínima flotante; todo el centro queda transparente
+        // y sin consumidores táctiles para orbitar (1 dedo) y hacer zoom/paneo (2 dedos) en Godot.
         StudioTopToolbar(
             state = state,
-            onRefreshTree = { vm.refrescarArbolEscena() },
+            onFocusCamera = { vm.enfocarCamaraEstudio() },
+            onCycleView = { vm.ciclarVistaCamara() },
+            onToggleGrid = { vm.alternarGrillaEstudio() },
             onStopScene = { vm.detenerEscenaActiva() },
             onEnterImmersive = { vm.setImmersiveMode(true) },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
         )
 
         // Capa 2 (panel desplegable de 3 estados: OCULTO / COMPACTO / EXPANDIDO)
         when (state.panelState) {
             StudioPanelState.OCULTO -> {
                 HiddenPanelRevealPill(
+                    agentRunning = state.agentRunning,
+                    liveLabel = state.agentActionLabel,
                     onReveal = { vm.setPanelState(StudioPanelState.COMPACTO) },
                     modifier = Modifier
                         .align(if (isLandscape) Alignment.BottomEnd else Alignment.BottomCenter)
-                        .padding(12.dp),
+                        .padding(10.dp),
                 )
             }
 
@@ -101,8 +113,8 @@ fun WorkspaceTab(state: StudioUiState, vm: StudioViewModel) {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .widthIn(max = if (isLandscape) 620.dp else Dp.Unspecified)
-                        .padding(horizontal = if (isLandscape) 16.dp else 0.dp, vertical = if (isLandscape) 8.dp else 0.dp)
+                        .widthIn(max = if (isLandscape) 560.dp else Dp.Unspecified)
+                        .padding(horizontal = if (isLandscape) 12.dp else 6.dp, vertical = 6.dp)
                         .imePadding(),
                 )
             }
@@ -115,7 +127,7 @@ fun WorkspaceTab(state: StudioUiState, vm: StudioViewModel) {
                         dockWidth = expandedLandscapeWidth,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(top = 60.dp, end = 8.dp, bottom = 8.dp)
+                            .padding(top = 52.dp, end = 6.dp, bottom = 6.dp)
                             .imePadding(),
                     )
                 } else {
@@ -137,7 +149,9 @@ fun WorkspaceTab(state: StudioUiState, vm: StudioViewModel) {
 @Composable
 private fun StudioTopToolbar(
     state: StudioUiState,
-    onRefreshTree: () -> Unit,
+    onFocusCamera: () -> Unit,
+    onCycleView: () -> Unit,
+    onToggleGrid: () -> Unit,
     onStopScene: () -> Unit,
     onEnterImmersive: () -> Unit,
     modifier: Modifier = Modifier,
@@ -148,59 +162,119 @@ private fun StudioTopToolbar(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Surface(
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+            border = BorderStroke(
+                1.dp,
+                if (state.agentRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+            ),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                VertilRealmsMark(modifier = Modifier.size(18.dp))
+                VertilRealmsMark(modifier = Modifier.size(15.dp))
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                state.agentRunning -> MaterialTheme.colorScheme.primary
+                                state.motorConectado -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.secondary
+                            },
+                        ),
+                )
                 Text(
-                    text = if (state.activeGameScene != null) {
-                        state.activeGameScene.substringAfterLast('/')
-                    } else if (state.motorConectado) {
-                        "Godot ${state.versionMotor}"
-                    } else {
-                        "Iniciando…"
+                    text = when {
+                        state.agentRunning && !state.agentActionLabel.isNullOrBlank() -> state.agentActionLabel
+                        state.activeGameScene != null -> state.activeGameScene.substringAfterLast('/')
+                        state.motorConectado -> "Godot ${state.versionMotor.substringBefore('-')}"
+                        else -> "Iniciando…"
                     },
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (state.motorConectado) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.secondary
-                    },
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 155.dp),
                 )
             }
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Controles compactos de cámara orbital 3D (Encuadrar, Perspectiva/Top/Front/Side, Grilla)
             Surface(
-                onClick = onRefreshTree,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("workspace_refresh_tree"),
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
-                Box(
-                    modifier = Modifier.padding(10.dp),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = "Refrescar árbol de escena",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    IconButton(
+                        onClick = onFocusCamera,
+                        enabled = state.motorConectado,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("studio_cam_focus"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CenterFocusStrong,
+                            contentDescription = "Encuadrar escena 3D",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Surface(
+                        onClick = onCycleView,
+                        enabled = state.motorConectado,
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .testTag("studio_cam_preset"),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = when (state.cameraPreset) {
+                                    "top" -> "SUP"
+                                    "front" -> "FRO"
+                                    "side" -> "LAT"
+                                    else -> "3D"
+                                },
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onToggleGrid,
+                        enabled = state.motorConectado,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("studio_cam_grid"),
+                    ) {
+                        Icon(
+                            imageVector = if (state.studioGridVisible) Icons.Filled.GridOn else Icons.Filled.GridOff,
+                            contentDescription = "Alternar grilla espacial",
+                            tint = if (state.studioGridVisible) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
 
@@ -210,19 +284,19 @@ private fun StudioTopToolbar(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("workspace_stop_scene"),
-                    shape = MaterialTheme.shapes.small,
+                    shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.92f),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Stop,
                             contentDescription = "Detener escena activa",
                             tint = MaterialTheme.colorScheme.onError,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(15.dp),
                         )
                         Text(
                             text = "Stop",
@@ -238,25 +312,19 @@ private fun StudioTopToolbar(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("immersive_mode_button"),
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Box(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Fullscreen,
-                        contentDescription = "Entrar en modo inmersivo",
+                        contentDescription = "Modo inmersivo",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Inmersivo",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             }
@@ -266,11 +334,13 @@ private fun StudioTopToolbar(
 
 @Composable
 private fun HiddenPanelRevealPill(
+    agentRunning: Boolean,
+    liveLabel: String?,
     onReveal: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val latestReveal by rememberUpdatedState(onReveal)
-    val dragThresholdPx = with(LocalDensity.current) { 24.dp.toPx() }
+    val dragThresholdPx = with(LocalDensity.current) { 12.dp.toPx() }
     var dragAccumulated by remember { mutableFloatStateOf(0f) }
     var triggered by remember { mutableStateOf(false) }
 
@@ -299,25 +369,30 @@ private fun HiddenPanelRevealPill(
                 )
             },
         shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 6.dp,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+        border = BorderStroke(
+            1.dp,
+            if (agentRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        tonalElevation = 4.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(
                 imageVector = Icons.Filled.KeyboardArrowUp,
                 contentDescription = "Mostrar panel del estudio",
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
             Text(
-                text = "Mostrar estudio",
+                text = if (agentRunning && !liveLabel.isNullOrBlank()) liveLabel else "Estudio",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -331,18 +406,21 @@ private fun CompactStudioDock(
 ) {
     Surface(
         modifier = modifier.testTag("studio_panel_compacto"),
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 8.dp,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+        border = BorderStroke(
+            1.dp,
+            if (state.agentRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        tonalElevation = 6.dp,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             PanelDragControlsHeader(
                 panelState = state.panelState,
-                subtitle = state.agentStatusText ?: state.lastPromptStatus ?: "Toca o arrastra para expandir herramientas",
+                subtitle = state.agentStatusText ?: state.lastPromptStatus ?: "Describe qué juego o escena 3D crear",
                 onHide = { vm.setPanelState(StudioPanelState.OCULTO) },
                 onCompact = { vm.setPanelState(StudioPanelState.COMPACTO) },
                 onExpand = { vm.setPanelState(StudioPanelState.EXPANDIDO) },
@@ -350,10 +428,22 @@ private fun CompactStudioDock(
                 onDragDown = { vm.stepPanelDown() },
             )
 
+            if (state.agentRunning) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .testTag("compact_agent_progress"),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 OutlinedTextField(
                     value = state.promptInput,
@@ -361,14 +451,16 @@ private fun CompactStudioDock(
                     placeholder = {
                         Text(
                             if (state.llmConfig.isConfigured) {
-                                "Pide al Agente IA (${state.llmConfig.model})…"
+                                "Describe tu juego o escena 3D…"
                             } else {
-                                "Describe un cambio en Godot…"
+                                "Describe qué construir en el viewport…"
                             },
+                            style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
+                    textStyle = MaterialTheme.typography.bodyMedium,
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
@@ -378,6 +470,7 @@ private fun CompactStudioDock(
                     FilledIconButton(
                         onClick = { vm.detenerAgenteIa() },
                         modifier = Modifier
+                            .size(44.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("compact_agent_stop"),
                         colors = IconButtonDefaults.filledIconButtonColors(
@@ -388,6 +481,7 @@ private fun CompactStudioDock(
                         Icon(
                             imageVector = Icons.Filled.Stop,
                             contentDescription = "Detener agente IA",
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 } else {
@@ -395,6 +489,7 @@ private fun CompactStudioDock(
                         onClick = { vm.enviarPromptEstudio() },
                         enabled = state.motorConectado && !state.ocupado && state.promptInput.isNotBlank(),
                         modifier = Modifier
+                            .size(44.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("compact_prompt_send"),
                         colors = IconButtonDefaults.filledIconButtonColors(
@@ -404,7 +499,8 @@ private fun CompactStudioDock(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Enviar instrucción a Godot",
+                            contentDescription = "Enviar instrucción al director IA",
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
@@ -430,10 +526,10 @@ private fun ExpandedStudioSheetPortrait(
         modifier = modifier
             .height(animatedHeight)
             .testTag("studio_panel_expandido"),
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 8.dp,
+        tonalElevation = 6.dp,
     ) {
         ExpandedPanelBody(state = state, vm = vm, allowHorizontalDismiss = false)
     }
@@ -457,10 +553,10 @@ private fun ExpandedStudioDockLandscape(
             .width(animatedWidth)
             .fillMaxHeight()
             .testTag("studio_panel_expandido"),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 8.dp,
+        tonalElevation = 6.dp,
     ) {
         ExpandedPanelBody(state = state, vm = vm, allowHorizontalDismiss = true)
     }
@@ -473,16 +569,30 @@ private fun ExpandedPanelBody(
     allowHorizontalDismiss: Boolean,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
             PanelDragControlsHeader(
                 panelState = state.panelState,
-                subtitle = "Estudio en vivo · ${state.sceneNodes.size} nodos",
+                subtitle = if (state.agentRunning) {
+                    state.agentStatusText ?: "Construyendo en vivo…"
+                } else {
+                    "Estudio en vivo · ${state.sceneNodes.size} nodos"
+                },
                 onHide = { vm.setPanelState(StudioPanelState.OCULTO) },
                 onCompact = { vm.setPanelState(StudioPanelState.COMPACTO) },
                 onExpand = { vm.setPanelState(StudioPanelState.EXPANDIDO) },
                 onDragUp = { vm.stepPanelUp() },
                 onDragDown = { vm.stepPanelDown() },
                 allowHorizontalDismiss = allowHorizontalDismiss,
+            )
+        }
+
+        if (state.agentRunning) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
         }
 
@@ -495,7 +605,9 @@ private fun ExpandedPanelBody(
                 Tab(
                     selected = state.workspaceSubTab == sub,
                     onClick = { vm.selectWorkspaceSubTab(sub) },
-                    modifier = Modifier.testTag("workspace_subtab_${sub.name.lowercase()}"),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .testTag("workspace_subtab_${sub.name.lowercase()}"),
                     text = {
                         Text(
                             text = sub.etiqueta,
@@ -531,7 +643,7 @@ private fun PanelDragControlsHeader(
 ) {
     val latestUp by rememberUpdatedState(onDragUp)
     val latestDown by rememberUpdatedState(onDragDown)
-    val thresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val thresholdPx = with(LocalDensity.current) { 12.dp.toPx() }
     var dragY by remember { mutableFloatStateOf(0f) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var handled by remember { mutableStateOf(false) }
@@ -591,12 +703,12 @@ private fun PanelDragControlsHeader(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 2.dp),
+                .padding(top = 3.dp, bottom = 1.dp),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .size(width = 40.dp, height = 4.dp)
+                    .size(width = 34.dp, height = 3.dp)
                     .background(
                         MaterialTheme.colorScheme.outlineVariant,
                         RoundedCornerShape(999.dp),
@@ -612,13 +724,13 @@ private fun PanelDragControlsHeader(
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.DragHandle,
                     contentDescription = "Arrastrar panel",
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(14.dp),
                 )
                 Text(
                     text = subtitle,
@@ -634,6 +746,7 @@ private fun PanelDragControlsHeader(
                     IconButton(
                         onClick = onHide,
                         modifier = Modifier
+                            .size(36.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("panel_state_oculto"),
                     ) {
@@ -641,7 +754,7 @@ private fun PanelDragControlsHeader(
                             imageVector = Icons.Filled.VisibilityOff,
                             contentDescription = "Ocultar panel",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -649,6 +762,7 @@ private fun PanelDragControlsHeader(
                     IconButton(
                         onClick = onCompact,
                         modifier = Modifier
+                            .size(36.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("panel_state_compacto"),
                     ) {
@@ -656,13 +770,14 @@ private fun PanelDragControlsHeader(
                             imageVector = Icons.Filled.KeyboardArrowDown,
                             contentDescription = "Contraer panel a compacto",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 } else {
                     IconButton(
                         onClick = onExpand,
                         modifier = Modifier
+                            .size(36.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("panel_state_expandido"),
                     ) {
@@ -670,7 +785,7 @@ private fun PanelDragControlsHeader(
                             imageVector = Icons.Filled.KeyboardArrowUp,
                             contentDescription = "Expandir panel del estudio",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
@@ -678,3 +793,4 @@ private fun PanelDragControlsHeader(
         }
     }
 }
+

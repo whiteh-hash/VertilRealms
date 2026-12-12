@@ -4,8 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Catálogo tipado de las 62 herramientas (+ ping) de GodotBridge (PUENTE.md v1.3):
- * - Capa 0: 24 genéricos de reflexión + ping
+ * Catálogo tipado de las 64 herramientas (+ ping y studio_camera_control) de GodotBridge (PUENTE.md v1.3):
+ * - Capa 0: 24 genéricos de reflexión + ping + studio_camera_control
  * - Capa 1 (§3.1): 11 compuestos universales sobre los 6 Servicios Base
  * - Capa 1 (§3.2): 5 bloques Opt-In
  * - Fase 2 (§4): 14 herramientas de presentación, shaders, PBR, animación y audio 2D/3D
@@ -75,6 +75,7 @@ object BridgeToolCatalog {
                 "quality_profile_configure",
                 "test_run_design_checks",
                 "camera_rig_attach",
+                "studio_camera_control",
                 "material_create_pbr",
                 "material_assign_mesh",
                 "environment_setup",
@@ -146,10 +147,10 @@ object BridgeToolCatalog {
         tool(
             "node_create",
             "capa0",
-            "Crea un nodo real en el árbol de escenas bajo el nodo padre.",
+            "Crea un nodo real en el árbol de escenas bajo el nodo padre. Usa CSGBox3D, CSGSphere3D, CSGCylinder3D o MeshInstance3D para geometría 3D.",
             obj(
                 "padre" to strProp("Ruta del padre, ej. /root o /root/VertilSandbox"),
-                "clase" to strProp("Clase Godot válida, ej. Node3D, MeshInstance3D, CharacterBody3D"),
+                "clase" to strProp("Clase Godot válida: Node3D, CSGBox3D, CSGSphere3D, CSGCylinder3D, MeshInstance3D, CharacterBody3D, StaticBody3D"),
                 "nombre" to strProp("Nombre único del nodo"),
             ),
             req("padre", "clase", "nombre"),
@@ -159,10 +160,10 @@ object BridgeToolCatalog {
         tool(
             "node_set_property",
             "capa0",
-            "Asigna una propiedad en un nodo vivo y verifica su lectura. Para Vector3 usa {\"\\\$type\":\"Vector3\",\"x\":0,\"y\":1,\"z\":0}; para Color usa {\"\\\$type\":\"Color\",\"r\":1,\"g\":0.5,\"b\":0,\"a\":1}.",
+            "Asigna una propiedad en un nodo vivo y verifica su lectura. Soporta \$type: Vector3, Color, BoxMesh (size), SphereMesh (radius, height), CylinderMesh (top_radius, bottom_radius, height), CapsuleMesh, PlaneMesh (size).",
             obj(
                 "ruta" to strProp("Ruta del nodo"),
-                "propiedad" to strProp("Nombre de propiedad Godot (position, rotation_degrees, scale, visible, mesh, etc.)"),
+                "propiedad" to strProp("Nombre de propiedad Godot (position, rotation_degrees, scale, size, radius, height, visible, mesh, etc.)"),
                 "valor" to anyProp("Valor JSON o tipado con \$type"),
             ),
             req("ruta", "propiedad", "valor"),
@@ -211,6 +212,22 @@ object BridgeToolCatalog {
         tool("game_capture", "capa0", "Captura imagen del viewport actual y analiza histograma.", obj("ruta" to strProp("Ruta opcional PNG"))),
         tool("game_input", "capa0", "Inyecta una acción de entrada virtual sobre el motor en ejecución.", obj("accion" to strProp("Nombre de acción"), "params" to objProp("Parámetros opcionales")), req("accion")),
         tool("run_headless_test", "capa0", "Ejecuta una escena durante N segundos midiendo frames y errores.", obj("escena" to strProp("Ruta .tscn"), "segundos" to numProp("Duración en segundos"), "objetivo_fps" to numProp("FPS objetivo opcional")), req("escena")),
+        tool(
+            "studio_camera_control",
+            "capa0",
+            "Controla la cámara orbital 3D del viewport del Estudio (focus, orbit, zoom, pan, preset [perspective|top|front|side], toggle_grid, camera_mode [studio|game]).",
+            obj(
+                "accion" to strProp("focus|orbit|zoom|pan|preset|toggle_grid|camera_mode"),
+                "vista" to strProp("Para preset: perspective|top|front|side"),
+                "ruta" to strProp("Para focus: ruta de nodo a encuadrar (opcional)"),
+                "factor" to numProp("Para zoom: factor multiplicativo (<1 acerca, >1 aleja)"),
+                "dyaw" to numProp("Para orbit: delta yaw en radianes"),
+                "dpitch" to numProp("Para orbit: delta pitch en radianes"),
+                "visible" to boolProp("Para toggle_grid: mostrar u ocultar grilla"),
+                "modo" to strProp("Para camera_mode: studio|game"),
+            ),
+            req("accion"),
+        ),
 
         // --- Capa 1 Core (11) ---
         tool("flow_state_register", "capa1_core", "Registra un estado de juego en GameFlow.", obj("state_id" to strProp("ID del estado"), "scene_path" to strProp("Escena asociada opcional"), "pauses_tree" to boolProp("Si pausa el árbol")), req("state_id")),
@@ -237,7 +254,7 @@ object BridgeToolCatalog {
         tool("shader_set_param", "fase2", "Modifica un uniforme de un ShaderMaterial.", obj("ruta_material" to strProp("Ruta .tres"), "nodo" to strProp("O ruta de nodo"), "parametro" to strProp("Nombre del uniforme"), "valor" to anyProp("Valor")), req("parametro", "valor")),
         tool("material_create_pbr", "fase2", "Crea un StandardMaterial3D PBR (albedo, metallic, roughness, emission).", obj("ruta" to strProp("Ruta .tres"), "albedo_color" to objProp("Color r,g,b,a"), "metallic" to numProp("0..1"), "roughness" to numProp("0..1"), "emission_color" to objProp("Color emisión opcional"))),
         tool("material_set_param", "fase2", "Modifica una propiedad de un StandardMaterial3D.", obj("ruta_material" to strProp("Ruta .tres"), "nodo" to strProp("O nodo"), "propiedad" to strProp("Propiedad"), "valor" to anyProp("Valor")), req("propiedad", "valor")),
-        tool("material_assign_mesh", "fase2", "Asigna un Material .tres o inline PBR a una malla GeometryInstance3D.", obj("nodo" to strProp("Ruta del nodo MeshInstance3D"), "ruta_material" to strProp("Ruta .tres"), "albedo_color" to objProp("Color inline opcional")), req("nodo")),
+        tool("material_assign_mesh", "fase2", "Asigna un Material .tres o material PBR inline (albedo_color, metallic, roughness, emission_color) a GeometryInstance3D/CSG.", obj("nodo" to strProp("Ruta del nodo 3D"), "ruta_material" to strProp("Ruta .tres opcional"), "albedo_color" to objProp("Color inline opcional r,g,b,a"), "metallic" to numProp("0..1 opcional"), "roughness" to numProp("0..1 opcional"), "emission_color" to objProp("Color emisión opcional")), req("nodo")),
         tool("environment_setup", "fase2", "Crea/actualiza WorldEnvironment con cielo, glow, niebla y tonemap ACES.", obj("padre" to strProp("Padre"), "nombre" to strProp("Nombre"), "background_mode" to strProp("sky|color"), "glow_enabled" to boolProp("Glow"), "fog_enabled" to boolProp("Niebla")), req("padre")),
         tool("light_setup_shadows", "fase2", "Configura luz DirectionalLight3D, OmniLight3D o SpotLight3D con sombras.", obj("padre" to strProp("Padre"), "nombre" to strProp("Nombre"), "tipo" to strProp("directional|omni|spot"), "shadows" to boolProp("Activar sombras"), "energy" to numProp("Energía"), "rotation_deg" to objProp("Vector3 rotación")), req("padre")),
         tool("animation_add_clip", "fase2", "Crea clip procedural en AnimationPlayer con pistas clave.", obj("nodo" to strProp("Nodo objetivo"), "nombre_clip" to strProp("Nombre del clip"), "duracion" to numProp("Segundos"), "loop" to boolProp("Bucle"), "tracks" to arrObjProp("Lista de tracks")), req("nodo", "nombre_clip")),

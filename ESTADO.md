@@ -2,15 +2,26 @@
 
 Última actualización: 2026-12-11
 Versión de la especificación: **v0.3.2** (arquitectura de Núcleo Agnóstico Profesional en 3 capas; `PUENTE.md` v1.3; `CORE_CONTRACTS.md` v1.0)
-Fase actual: **Fase 0 validada en teléfono real** · **Fase 1 COMPLETADA** · **Fase 2 COMPLETADA** · **Fase 3 COMPLETADA + Diseño VertilRealms** · **Fase 4 COMPLETADA (Orquestador Tool-Calling BYOK en Kotlin)**; listos para Fase 5 (App Compose completa: Ficha de juego, Proyectos y Tienda de Assets).
+Fase actual: **Fase 0 validada en teléfono real** · **Fase 1–4 COMPLETADAS** · **Rediseño Estudio Autónomo + Viewport 3D en Tiempo Real COMPLETADO**.
+
+## Qué se hizo en el Rediseño Estudio Autónomo y Viewport 3D (2026-12-11)
+- **Viewport 3D real estilo Blender (`runtime-godot/main/main.gd`, `main.tscn`):**
+  - Entorno de estudio PBR automático (`WorldEnvironment` con cielo obsidiana-pizarra y tonemap ACES, `DirectionalLight3D` principal con sombras + relleno, grilla espacial procedural con ejes X ámbar / Z azul / Y verde) sin ventana gris vacía ni etiquetas de debug.
+  - Cámara orbital interactiva (`StudioOrbitCamera`): órbita con 1 dedo, zoom/paneo con 2 dedos (y ratón/rueda), presets `perspective`/`top`/`front`/`side`, encuadre automático progresivo de `/root/VertilSandbox` cuando el agente muta la escena y cesión automática al proyecto o `game_run` si define su propia cámara, luz o `WorldEnvironment`.
+- **Puente y construcción progresiva en tiempo real (`godot_bridge.gd`, `godot_bridge_fase2_visual.gd`, `BridgeToolCatalog.kt`, `AgentOrchestrator.kt`):**
+  - Nueva herramienta `studio_camera_control` (`focus`, `orbit`, `zoom`, `pan`, `preset`, `toggle_grid`, `camera_mode`), soporte `$type` en `node_set_property` para `BoxMesh`/`SphereMesh`/`CylinderMesh`/`CapsuleMesh`/`PlaneMesh`, resolución unificada de `material_assign_mesh` y `ruta` completa en `scene_tree_walk` (`_subarbol`).
+  - Indicador en vivo por paso y refresco progresivo del árbol de escena mientras el Director IA construye; reconstrucción segura de rutas en `StudioViewModel.aplanarArbol` y claves compuestas en `WorkspaceSceneTreePane` corrigiendo el cierre/crash al abrir la sub-pestaña **Escena**.
+- **Estudio compacto y viewport persistente (`VertilRealmsApp`, `WorkspaceTab`, `WorkspacePanels`, `HomeTab`, `SettingsTab`, `ToolsLabTab`, `Theme`):**
+  - La app abre directamente en el **Estudio**; `WorkspaceTab` y `GodotFragment` permanecen siempre montados debajo de overlays translúcidos al cambiar entre pestañas (`Estudio`, `Escenas`, `Avanzado`, `IA y Motor`).
+  - Proporciones reducidas, paleta obsidiana/ámbar/plata conservada, controles de cámara en barra superior, diagnósticos técnicos plegados por defecto y **10/10 pruebas unitarias/Compose Robolectric** pasando (`StudioWorkspaceUiTest` 6/6 + `AgentOrchestratorTest` 4/4).
 
 ## Qué se hizo en Fase 4 — Orquestador Tool-Calling BYOK en Kotlin (2026-12-11)
 - **Adaptador agnóstico multi-proveedor (`app/src/main/java/com/unboundstudio/app/agent/`):**
   - `LlmModels.kt` & `LlmProviderAdapter.kt` (OkHttp): soporte nativo de tool-calling para **OpenAI-Compatible** (`/v1/chat/completions`), **Anthropic** (`/v1/messages`) y **Google Gemini** (`:generateContent`), más verificación real de conexión + soporte de `tool_calls` mediante sonda `ping`.
-  - `BridgeToolCatalog.kt`: catálogo tipado con esquemas JSON de las **62 herramientas (+ `ping`)** de `PUENTE.md` v1.3 y filtrado inteligente por fase (`Auto ~22–34`, `Capa 0+1`, `Visual FX`, `Mundo 3D`, `Todas (62)`).
+  - `BridgeToolCatalog.kt`: catálogo tipado con esquemas JSON de las **64 herramientas** (`62 + ping + studio_camera_control`) y filtrado inteligente por fase (`Auto ~22–34`, `Capa 0+1`, `Visual FX`, `Mundo 3D`, `Todas`).
   - `AgentOrchestrator.kt`: bucle `inspect -> plan -> act -> verify -> save` contra `BridgeGateway` (`GodotBridgeClient`), recuperación ante errores reales del motor, compactación de historial en sesiones largas y cancelación limpia.
   - `LlmSettingsStore.kt`: persistencia local BYOK con Jetpack DataStore Preferences (`provider`, `apiKey`, `model`, `baseUrl`, `maxSteps` 50..500, `toolScope`).
-  - Integración en `StudioViewModel`, `HomeTab`, `WorkspaceTab`, `WorkspacePanels` (banner BYOK, feed de razonamiento y botón Detener) y `SettingsTab` (selector de proveedor, clave, modelo, endpoint, alcance de herramientas y botón *Probar conexión*).
+  - Integración en `StudioViewModel`, `HomeTab`, `WorkspaceTab`, `WorkspacePanels` y `SettingsTab`.
   - Permiso `INTERNET` añadido en `AndroidManifest.xml`.
 
 ## Qué se hizo en Fase 3 y Diseño VertilRealms (2026-12-11)

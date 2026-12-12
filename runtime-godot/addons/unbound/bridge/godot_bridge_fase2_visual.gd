@@ -255,7 +255,9 @@ static func _t_material_assign_mesh(bridge: Node, args: Dictionary) -> Dictionar
         return _err("El nodo GeometryInstance3D no existe: %s" % node_path)
 
     var mat: Material = null
-    var mat_arg: Variant = args.get("material")
+    var mat_arg: Variant = args.get("material", null)
+    if mat_arg == null and args.has("ruta_material") and String(args.get("ruta_material", "")).strip_edges() != "":
+        mat_arg = String(args.get("ruta_material", "")).strip_edges()
     if mat_arg is String:
         var mpath := String(mat_arg).strip_edges()
         var phys := String(bridge.call("_ruta_escritura", mpath))
@@ -267,6 +269,12 @@ static func _t_material_assign_mesh(bridge: Node, args: Dictionary) -> Dictionar
             md,
             _parse_color(bridge, md.get("albedo_color", null)),
             _parse_color(bridge, md.get("emission_color", null))
+        )
+    elif args.has("albedo_color") or args.has("emission_color") or args.has("metallic") or args.has("roughness"):
+        mat = UnboundVisualFx.create_pbr_material(
+            args,
+            _parse_color(bridge, args.get("albedo_color", null)),
+            _parse_color(bridge, args.get("emission_color", null))
         )
 
     if mat == null:

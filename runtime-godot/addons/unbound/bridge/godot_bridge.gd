@@ -28,6 +28,11 @@ var _ruta_partida := ""
 var _run_id := 0                  # invalida timers de partidas detenidas
 var _plugin: Object = null        # UnboundBridge (Android) o null en headless
 var _res_escribible: int = -1     # 1 sí / 0 no / -1 sin probar (cache de sonda)
+var _studio_viewport: Node = null
+
+
+func registrar_viewport_estudio(vp: Node) -> void:
+        _studio_viewport = vp
 
 
 func _ready() -> void:
@@ -176,6 +181,8 @@ func _dispatch(herramienta: String, args: Dictionary) -> Dictionary:
                         return _t_game_errors(args)
                 "game_capture":
                         return _t_game_capture(args)
+                "studio_camera_control":
+                        return _t_studio_camera_control(args)
                 "game_input":
                         return _fail("game_input es asíncrona: usa dispatch_json_async (espera frames del motor)", null, "game_input")
                 "run_headless_test":
@@ -186,6 +193,7 @@ func _dispatch(herramienta: String, args: Dictionary) -> Dictionary:
                                 if bool(capa1.get("ok", false)):
                                         if bool(capa1.get("mutated", false)):
                                                 _escrituras += 1
+                                                _notificar_mutacion(herramienta, args)
                                         if bool(capa1.get("settings_mutated", false)):
                                                 _ajustes_cambiados += 1
                                         return _ok(capa1.get("evidencia"))
@@ -278,6 +286,43 @@ func _a_variant(valor: Variant) -> Variant:
                                                 return Color(_num(dict.get("r", 0.0)), _num(dict.get("g", 0.0)), _num(dict.get("b", 0.0)), _num(dict.get("a", 1.0)))
                                         "NodePath":
                                                 return NodePath(String(dict.get("value", "")))
+                                        "BoxMesh":
+                                                var bm := BoxMesh.new()
+                                                if dict.has("size"):
+                                                        var sv = _a_variant(dict["size"])
+                                                        if sv is Vector3:
+                                                                bm.size = sv
+                                                return bm
+                                        "SphereMesh":
+                                                var sm := SphereMesh.new()
+                                                if dict.has("radius"):
+                                                        sm.radius = _num(dict["radius"])
+                                                if dict.has("height"):
+                                                        sm.height = _num(dict["height"])
+                                                return sm
+                                        "CylinderMesh":
+                                                var cm := CylinderMesh.new()
+                                                if dict.has("top_radius"):
+                                                        cm.top_radius = _num(dict["top_radius"])
+                                                if dict.has("bottom_radius"):
+                                                        cm.bottom_radius = _num(dict["bottom_radius"])
+                                                if dict.has("height"):
+                                                        cm.height = _num(dict["height"])
+                                                return cm
+                                        "CapsuleMesh":
+                                                var cap := CapsuleMesh.new()
+                                                if dict.has("radius"):
+                                                        cap.radius = _num(dict["radius"])
+                                                if dict.has("height"):
+                                                        cap.height = _num(dict["height"])
+                                                return cap
+                                        "PlaneMesh":
+                                                var pm := PlaneMesh.new()
+                                                if dict.has("size"):
+                                                        var pv = _a_variant(dict["size"])
+                                                        if pv is Vector2:
+                                                                pm.size = pv
+                                                return pm
                                         _:
                                                 return str(dict["$type"]) + "?"
                         var salida := {}
@@ -497,7 +542,24 @@ func _subarbol(nodo: Node, profundidad: int) -> Dictionary:
         if profundidad < 24:
                 for hijo in nodo.get_children():
                         hijos.append(_subarbol(hijo, profundidad + 1))
-        return { "nombre": String(nodo.name), "clase": nodo.get_class(), "hijos": hijos }
+        var ruta := "/root"
+        if nodo.is_inside_tree():
+                ruta = str(nodo.get_path())
+        return { "nombre": String(nodo.name), "clase": nodo.get_class(), "ruta": ruta, "hijos": hijos }
+
+
+func _notificar_mutacion(herramienta: String, args: Dictionary) -> void:
+        if _studio_viewport != null and is_instance_valid(_studio_viewport) and _studio_viewport.has_method("notificar_mutacion_puente"):
+                _studio_viewport.notificar_mutacion_puente(herramienta, args)
+
+
+func _t_studio_camera_control(args: Dictionary) -> Dictionary:
+        if _studio_viewport != null and is_instance_valid(_studio_viewport) and _studio_viewport.has_method("ejecutar_comando_camara"):
+                var res: Dictionary = _studio_viewport.ejecutar_comando_camara(args)
+                if bool(res.get("ok", false)):
+                        return _ok(res)
+                return _fail(String(res.get("error", "Error en cámara de estudio")), res, "studio_camera_control")
+        return _ok({ "accion": String(args.get("accion", "focus")), "headless": true })
 
 
 func _t_node_create(args: Dictionary) -> Dictionary:
@@ -522,6 +584,7 @@ func _t_node_create(args: Dictionary) -> Dictionary:
         if verificado == null or verificado.get_class() != clase:
                 return _fail("verify falló: el nodo no quedó en el padre con la clase pedida", null, "node_create")
         _escrituras += 1
+        _notificar_mutacion("node_create", args)
         return _ok({ "ruta": str(nodo.get_path()), "clase": clase })
 
 
@@ -585,6 +648,7 @@ func _t_node_set_property(args: Dictionary) -> Dictionary:
                 }, "node_set_property")
         if not _variantes_iguales(viejo_valor, leido):
                 _escrituras += 1
+                _notificar_mutacion("node_set_property", args)
         return _ok({ "propiedad": propiedad, "valor": _a_json(leido) })
 
 
